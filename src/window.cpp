@@ -1967,6 +1967,24 @@ static void ShowMain() {
     BuildPage(true);       // the PC may have changed while Breaker sat in the tray
 }
 
+// The window has no WS_SYSMENU (see MainCreate), so Windows doesn't show its window menu on a
+// right-click in the title bar. Show it ourselves, with the items that apply right now.
+static void ShowSystemMenu(HWND hwnd, int x, int y) {
+    HMENU menu = GetSystemMenu(hwnd, FALSE);
+    if (!menu) return;
+    bool zoomed = IsZoomed(hwnd), iconic = IsIconic(hwnd);
+    auto enable = [&](UINT id, bool on) { EnableMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
+    enable(SC_RESTORE, zoomed || iconic);
+    enable(SC_MOVE, !zoomed && !iconic);
+    enable(SC_SIZE, !zoomed && !iconic);
+    enable(SC_MINIMIZE, !iconic);
+    enable(SC_MAXIMIZE, !zoomed);
+    enable(SC_CLOSE, true);
+    SetMenuDefaultItem(menu, SC_CLOSE, FALSE);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, nullptr);
+    if (cmd) PostMessageW(hwnd, WM_SYSCOMMAND, (WPARAM)cmd, MAKELPARAM(x, y));
+}
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_NCCALCSIZE:
@@ -2004,6 +2022,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_NCLBUTTONUP:
             if (wp == HTMAXBUTTON) { ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); return 0; }
+            break;
+        case WM_NCRBUTTONUP:
+            if (wp == HTCAPTION) { ShowSystemMenu(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0; }
             break;
         case WM_NCACTIVATE:
             Redraw();
@@ -2079,7 +2100,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) break;
+            if (msg == WM_SYSKEYDOWN && wp == VK_F4) { PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }   // no WS_SYSMENU
+            if (msg == WM_SYSKEYDOWN && wp == VK_SPACE) break;
             if (msg == WM_SYSKEYDOWN && wp != VK_LEFT && wp != VK_RIGHT && wp != VK_HOME && wp != VK_RETURN && wp != VK_F10) break;
             OnKeyDown((UINT)wp);
             return 0;
@@ -2207,7 +2229,9 @@ HWND MainCreate(HINSTANCE inst, const std::wstring& link, bool startHidden, cons
     int x = g_config.winX, y = g_config.winY;
     RECT want{x, y, x + w, y + h};
     if (x == -1 || !MonitorFromRect(&want, MONITOR_DEFAULTTONULL)) x = y = CW_USEDEFAULT;
-    g_hwnd = CreateWindowExW(0, BREAKER_WNDCLASS, L"Breaker", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, h, nullptr, nullptr, inst, nullptr);
+    // No WS_SYSMENU: with Mica or Acrylic the whole window is DWM frame, and DWM would draw its own
+    // minimize/maximize/close buttons under ours (offset when maximized, so they showed twice).
+    g_hwnd = CreateWindowExW(0, BREAKER_WNDCLASS, L"Breaker", (WS_OVERLAPPEDWINDOW & ~WS_SYSMENU) | WS_CLIPCHILDREN, x, y, w, h, nullptr, nullptr, inst, nullptr);
     if (!g_hwnd) { Log(L"CreateWindow failed (error %lu)", GetLastError()); return nullptr; }
     g_dpi = GetDpiForWindow(g_hwnd);
     g_scale = g_dpi / 96.0f;

@@ -1,3 +1,9 @@
+## Breaker 1.3.1
+
+### Fixed
+- **Doubled title bar buttons:** with the Mica or Acrylic look, Windows drew its own minimize, maximize and close buttons underneath Breaker's. They lined up while the window was normal size, but showed twice (slightly apart) when it was maximized. Windows' copies are gone now.
+- Right-clicking the title bar still opens the window menu (Restore, Move, Size, Minimize, Maximize, Close), and Alt+F4 still closes Breaker.
+
 ## Breaker 1.3.0
 
 ### New: Clean up
