@@ -345,7 +345,9 @@ static bool RunElevated(const std::vector<Change>& changes, std::vector<std::pai
         DeleteFileW(file.c_str());
         return false;
     }
-    WaitForSingleObject(sei.hProcess, 5 * 60 * 1000);
+    // Cleaning Windows.old can take a long time; a setting is written in a moment
+    bool cleaning = std::any_of(changes.begin(), changes.end(), [](const Change& c) { return StartsWith(c.id, L"clean:"); });
+    WaitForSingleObject(sei.hProcess, (cleaning ? 120 : 5) * 60 * 1000);
     CloseHandle(sei.hProcess);
     std::wstring outText;
     json::Value out;

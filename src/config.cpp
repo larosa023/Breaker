@@ -54,6 +54,7 @@ static const IntField kInts[] = {
 static const ListField kLists[] = {
     {L"sidebarOrder", &Config::sidebarOrder}, {L"sidebarHidden", &Config::sidebarHidden},
     {L"pinned", &Config::pinned}, {L"suiteApps", &Config::suiteApps}, {L"tallyNever", &Config::tallyNever},
+    {L"cleanOn", &Config::cleanOn}, {L"cleanOff", &Config::cleanOff},
 };
 
 static void DefaultProfiles(Config& c) {

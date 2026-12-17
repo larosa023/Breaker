@@ -3,7 +3,7 @@
 A fast, modern replacement for the Windows 11 Settings app and the old Control Panel.
 Part of the larosa023 suite of lightweight Windows apps (Foyer, Strata, Faderly, Tonely, Ember, Mantel, Marq, Lumora…), and the control center for all of them.
 
-**Status: v1.2.0.** Everything in the original plan, plus Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
+**Status: v1.3.0.** Everything in the original plan, plus a storage cleaner, app updates through winget, startup speed, Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
 
 - **One place:** System, Devices, Network, Personalization, Apps, Gaming, Accounts, Privacy & Security, Windows Update, Debloat and Advanced. About 300 settings and Control Panel items, each with a one-sentence explanation.
 - **Search:** Ctrl+K, or just start typing. Results update on every keystroke, understand synonyms ("dark", "theme" and "night" find the same switches) and forgive typos ("blutooth").
@@ -14,6 +14,9 @@ Part of the larosa023 suite of lightweight Windows apps (Foyer, Strata, Faderly,
 - **PC Checkup:** every recommendation you haven't applied yet, across all categories, with Apply all.
 - **Restore points:** big batches of changes (Debloat, Checkup, snapshots) make a System Restore point first.
 - **Screen time:** how long you spend in each app and game, today, this week and this month, with categories, daily limits, a weekly summary and CSV export. A tiny background tracker keeps counting when Breaker is closed.
+- **Clean up:** temp files, Windows Update leftovers, crash dumps, shader caches, the Recycle Bin and old Windows installations, each with its size shown first. Nothing is deleted until you press Clean.
+- **App updates:** every program with a newer version, found with winget, updated one at a time or all in one go.
+- **Startup speed:** how long each start took, and which apps, drivers and services slowed it down, with a switch to stop a slow app starting with Windows.
 - **Themes and My Apps:** the suite's shared theme format, plus settings, launch and updates for the other suite apps.
 
 ---
@@ -40,6 +43,24 @@ Settings then go in a `data` folder beside it.
 
 Command line: `Breaker.exe system/display` opens a page · `breaker://privacy/telemetry#privacy.adId` links to one setting ·
 `--tray` starts in the tray · `--tracker` runs the screen time tracker · `--watchdog` checks your settings at sign-in and exits if nothing changed · `--quit` · `--uninstall`.
+
+## Clean up, app updates and startup speed
+
+**System → Clean up** measures each kind of leftover first and shows its size, with a switch to pick it. Your temp files, Windows'
+temp folder, Windows Update downloads, Delivery Optimization's cache, thumbnails and crash dumps are picked by default; shader caches
+(DirectX, NVIDIA, AMD, Intel), the Recycle Bin and old Windows installations (`Windows.old`) are not. **Clean** asks once, lists
+what will go and how much, and then deletes. Temp files younger than a day are kept, files in use are skipped, and links and
+junctions are never followed. Windows' own folders need administrator permission, so Breaker asks for it only when one of them is picked.
+Cleaning can't be undone, so it isn't in the undo history.
+
+**Apps → Updates** asks winget (the Windows Package Manager that comes with App Installer) which programs have a newer version.
+**Update** updates one, **Update all** queues them all; they run one after another in the background, silently, and you can keep using
+Breaker or leave the page. Some installers ask for administrator permission. Like winget itself, updating accepts each app's license terms.
+
+**Apps → Startup speed** reads the timings Windows keeps for every start (the Diagnostics-Performance event log): the last start,
+a chart of recent ones, the time spent in the BIOS, and the apps, drivers and services Windows flagged as slowing it down. That log
+is usually only readable by administrators, so Breaker reads it once with your permission and keeps a copy (`bootspeed.txt`). Slow
+apps that start from your startup list get the same switch as the Startup page, so turning one off can be undone.
 
 ## Screen time
 
@@ -134,6 +155,9 @@ src/
   tracker.cpp        the Screen time tracker ("--tracker"): sampling, idle/lock/sleep, game names, limits, weekly summary
   tallyui.cpp        the Screen time pages, charts and settings tab
   appsettings.cpp    Breaker's own options and settings pages
+  cleanup.cpp        Clean up: measuring and deleting leftovers ("clean:" handlers)
+  winget.cpp         Apps > Updates: reading winget's list and updating in the background
+  bootspeed.cpp      Apps > Startup speed: Windows' boot timings and what slowed them
   suite.cpp/.h       My Apps: the other suite apps' settings, updates and shared theme
   system.cpp/.h      install/uninstall, portable, start with Windows, tray, Win+I, breaker: links
   a11y.cpp/.h        screen reader support (MSAA)

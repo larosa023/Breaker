@@ -35,6 +35,8 @@ static void InitEngine() {
     RegisterSuiteHandlers();
     RegisterAppHandlers();
     RegisterTallyHandlers();
+    RegisterCleanupHandlers();
+    RegisterBootHandlers();
     EngineInit();
 }
 

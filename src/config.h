@@ -58,6 +58,9 @@ struct Config {
     std::vector<std::pair<std::wstring, std::wstring>> tallyCats;   // app key -> category the user chose
     std::vector<std::pair<std::wstring, int>> tallyLimits;          // app key or "cat:Games" -> minutes a day
 
+    // ---- Clean up (kinds the user switched on or off; the rest follow their defaults)
+    std::vector<std::wstring> cleanOn, cleanOff;
+
     // ---- Updates
     bool autoCheck = true;
     bool autoInstall = false;

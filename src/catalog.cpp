@@ -86,6 +86,7 @@ const Def kDefs[] = {
 {L"storage.recycle", L"system/storage", L"Storage Sense", L"Empty the Recycle Bin after", L"Files in the Recycle Bin longer than this are deleted for good.", L"recycle bin trash delete", C, SPOL L"256=d?30", DAYS, nullptr, 0, L"ms-settings:storagepolicies"},
 {L"storage.downloads", L"system/storage", L"Storage Sense", L"Delete unopened Downloads after", L"Careful: this deletes files in your Downloads folder that you haven't opened for this long.", L"downloads folder cleanup", C, SPOL L"512=d?0", DAYS, L"0", 0, L"ms-settings:storagepolicies"},
 {L"storage.emptyBin", L"system/storage", L"More", L"Empty the Recycle Bin", L"Permanently delete everything in it now.", L"recycle bin empty trash delete", K, L"action:emptybin"},
+{L"storage.cleaner", L"system/storage", L"More", L"Clean up this PC", L"See how much space temp files, update leftovers and caches take, then clear what you choose.", L"clean junk temp files free space cache windows.old", K, L"breaker:system/cleanup"},
 {L"storage.cleanup", L"system/storage", L"More", L"Disk Cleanup", L"The classic tool for clearing update leftovers and temp files.", L"cleanmgr free space", K, L"cleanmgr.exe"},
 {L"storage.windows", L"system/storage", L"More", L"Storage in Windows Settings", L"What's using space, cleanup recommendations, drives and volumes.", L"disk usage volumes", K, L"ms-settings:storagesense"},
 
@@ -409,6 +410,8 @@ TOOL(L"tool.winver", L"About Windows", L"Version and build number.", L"winver ve
 {L"go.screentimeSettings", L"~", L"Breaker", L"Screen time settings", L"Daily limits, the weekly summary, apps to never track, export to CSV and clearing history.", L"screen time limits never track export csv clear history privacy", K, L"breaker:settings/screentime"},
 {L"go.myapps", L"~", L"Breaker", L"My Apps", L"Settings, launch and updates for Foyer, Strata and the rest of the suite.", L"foyer strata faderly tonely ember mantel marq lumora suite", K, L"breaker:myapps"},
 {L"go.updates", L"~", L"Breaker", L"Breaker updates", L"Check for a new version, choose Stable or Beta.", L"breaker update version release beta", K, L"breaker:settings/updates"},
+{L"go.appUpdates", L"~", L"Apps", L"Update all apps", L"Programs with a newer version, found with winget. Update one or all of them.", L"update upgrade apps programs winget outdated all", K, L"breaker:apps/updates"},
+{L"go.bootSpeed", L"~", L"Apps", L"Startup speed", L"How long your PC takes to start, and which apps slow it down.", L"boot time startup speed slow start faster", K, L"breaker:apps/bootspeed"},
 {L"go.windows", L"~", L"Breaker", L"Open Windows Settings", L"The real Settings app is always one click away.", L"windows settings original real", K, L"ms-settings:"},
 };
 

@@ -466,12 +466,16 @@ static void StartupFromFolder(REFKNOWNFOLDERID folder, const wchar_t* where, con
     FindClose(f);
 }
 
-static void BuildStartup(std::vector<Row>& rows) {
+void BuildStartupList(std::vector<Row>& rows) {
     StartupFromRun(HKEY_CURRENT_USER, 0, L"hkcu", L"For your account", rows);
     StartupFromRun(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"hklm", L"For everyone on this PC", rows);
     StartupFromRun(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, L"hklm32", L"For everyone on this PC (32-bit)", rows);
     StartupFromFolder(FOLDERID_Startup, L"folder", L"Your Startup folder", rows);
     StartupFromFolder(FOLDERID_CommonStartup, L"cfolder", L"Everyone's Startup folder", rows);
+}
+
+static void BuildStartup(std::vector<Row>& rows) {
+    BuildStartupList(rows);
     SortByTitle(rows);
     if (rows.empty()) rows.push_back(Info(L"Starts with Windows", L"Nothing starts with Windows", L"Store apps manage their own startup in Windows Settings."));
 }
@@ -744,6 +748,7 @@ const PageInfo kPages[] = {
     {L"system/notifications", L"Notifications", nullptr, nullptr, nullptr, nullptr, false},
     {L"system/power", L"Power", nullptr, nullptr, nullptr, nullptr, false},
     {L"system/storage", L"Storage", nullptr, BuildStorage, nullptr, nullptr, false},
+    {L"system/cleanup", L"Clean up", L"Leftovers Windows and your apps don't need. See how much space each takes, then clean what you choose.", BuildCleanup, nullptr, nullptr, false},
     {L"system/clipboard", L"Clipboard", nullptr, nullptr, nullptr, nullptr, false},
     {L"system/multitasking", L"Multitasking", nullptr, nullptr, nullptr, nullptr, false},
     {L"system/about", L"About", nullptr, BuildAbout, nullptr, nullptr, false},
@@ -771,8 +776,10 @@ const PageInfo kPages[] = {
     {L"personalization/effects", L"Effects", nullptr, nullptr, nullptr, nullptr, false},
 
     {L"apps/installed", L"Installed apps", nullptr, BuildInstalled, nullptr, nullptr, true},
+    {L"apps/updates", L"Updates", L"Programs with a newer version, found with winget (the Windows Package Manager). Update one, or all of them in one go.", BuildAppUpdates, nullptr, nullptr, true},
     {L"apps/defaults", L"Default apps", nullptr, BuildDefaults, nullptr, nullptr, false},
     {L"apps/startup", L"Startup", L"Apps that start by themselves when you sign in. Fewer means a faster start.", BuildStartup, nullptr, nullptr, true},
+    {L"apps/bootspeed", L"Startup speed", L"How long your PC takes to start, and which apps slow it down.", BuildBootSpeed, nullptr, nullptr, false},
     {L"apps/features", L"Features", nullptr, nullptr, nullptr, nullptr, false},
 
     {L"gaming/general", L"Game Mode", nullptr, nullptr, nullptr, nullptr, false},

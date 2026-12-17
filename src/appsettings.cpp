@@ -58,6 +58,7 @@ static bool AppReadUi(const std::wstring& id, std::wstring& out) {
         out = std::find(h.begin(), h.end(), id.substr(12)) == h.end() ? L"1" : L"0";
         return true;
     }
+    if (StartsWith(id, L"app.clean:")) { out = CleanPicked(id.substr(10)) ? L"1" : L"0"; return true; }
     if (StartsWith(id, L"app.profileTrigger:")) {
         Profile* p = FindProfile(id.substr(19));
         if (!p) return false;
@@ -85,6 +86,11 @@ static WriteResult AppWriteUi(const std::wstring& id, const std::wstring& v, std
         h.erase(std::remove(h.begin(), h.end(), cat), h.end());
         if (v != L"1") h.push_back(cat);
         look = found = true;
+    } else if (StartsWith(id, L"app.clean:")) {
+        CleanPick(id.substr(10), v == L"1");
+        ConfigSave();
+        if (UiRoute() == L"system/cleanup") UiReloadPage();   // the total at the top follows the switches
+        return W_OK;
     } else if (StartsWith(id, L"app.profileTrigger:")) {
         Profile* p = FindProfile(id.substr(19));
         if (!p) { err = L"That profile no longer exists."; return W_FAIL; }

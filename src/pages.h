@@ -106,6 +106,15 @@ void BuildTallyApp(std::vector<Row>& rows);
 void BuildTallySettings(std::vector<Row>& rows);
 void RegisterTallyHandlers();
 std::wstring TallyAppTitle(const std::wstring& key);   // window thread
+// Clean up (cleanup.cpp), app updates (winget.cpp), startup speed (bootspeed.cpp)
+void BuildCleanup(std::vector<Row>& rows);
+void RegisterCleanupHandlers();
+bool CleanPicked(const std::wstring& kind);          // window thread
+void CleanPick(const std::wstring& kind, bool on);   // window thread; the caller saves the config
+void BuildAppUpdates(std::vector<Row>& rows);
+void BuildBootSpeed(std::vector<Row>& rows);
+void RegisterBootHandlers();
+void BuildStartupList(std::vector<Row>& rows);       // pages.cpp: everything that starts with Windows, as switches
 void BuildSettingsGeneral(std::vector<Row>& rows);
 void BuildSettingsAppearance(std::vector<Row>& rows);
 void BuildSettingsLayout(std::vector<Row>& rows);
