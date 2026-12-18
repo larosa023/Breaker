@@ -21,6 +21,7 @@ struct Config {
     std::vector<std::pair<std::wstring, uint32_t>> customColors;   // color overrides from a theme file
     std::wstring fontFamily;               // "" = Segoe UI Variable / Segoe UI
     float fontSize = 13.0f;                // 11 - 17
+    std::wstring style = L"controlcenter"; // controlcenter (rounded cards, colored icons), fluent (Fluent+, the classic list look)
     std::wstring density = L"comfortable"; // compact, comfortable
     std::wstring iconSize = L"medium";     // suite key; unused here
     std::wstring animation = L"smooth";    // none, fast, smooth, slow

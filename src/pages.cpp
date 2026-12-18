@@ -829,6 +829,17 @@ const PageInfo* FindPage(const std::wstring& route) {
     return nullptr;
 }
 
+uint32_t CategoryTint(const std::wstring& id) {
+    static const std::pair<const wchar_t*, uint32_t> kTints[] = {
+        {L"home", 0x5B9CFF}, {L"system", 0x5B9CFF}, {L"devices", 0x38C6A8}, {L"network", 0x4FB3FF}, {L"personalization", 0xE98BD0},
+        {L"apps", 0xF0A35E}, {L"gaming", 0xA98BFF}, {L"accounts", 0x7FA8FF}, {L"privacy", 0x5FD08A}, {L"update", 0x4FB3FF},
+        {L"debloat", 0xFF8A7A}, {L"advanced", 0x9AA3B2}, {L"screentime", 0xF0A35E}, {L"checkup", 0x5FD08A}, {L"myapps", 0x38C6A8},
+        {L"profiles", 0xA98BFF}, {L"history", 0x9AA3B2}, {L"watchdog", 0xFFC542}, {L"snapshots", 0x4FB3FF}, {L"settings", 0x9AA3B2},
+    };
+    for (auto& t : kTints) if (id == t.first) return t.second;
+    return 0x9AA3B2;
+}
+
 const Category* FindCategory(const std::wstring& id) {
     for (auto& c : kCategories) if (id == c.id) return &c;
     return nullptr;

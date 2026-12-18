@@ -3,7 +3,7 @@
 A fast, modern replacement for the Windows 11 Settings app and the old Control Panel.
 Part of the larosa023 suite of lightweight Windows apps (Foyer, Strata, Faderly, Tonely, Ember, Mantel, Marq, Lumora…), and the control center for all of them.
 
-**Status: v1.3.1.** Everything in the original plan, plus a storage cleaner, app updates through winget, startup speed, Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
+**Status: v1.4.0.** Everything in the original plan, plus a new Control Center look (with the classic Fluent+ look one switch away), a storage cleaner, app updates through winget, startup speed, Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
 
 - **One place:** System, Devices, Network, Personalization, Apps, Gaming, Accounts, Privacy & Security, Windows Update, Debloat and Advanced. About 300 settings and Control Panel items, each with a one-sentence explanation.
 - **Search:** Ctrl+K, or just start typing. Results update on every keystroke, understand synonyms ("dark", "theme" and "night" find the same switches) and forgive typos ("blutooth").
@@ -191,7 +191,7 @@ undo, profiles, snapshots, the watchdog, pinning) works without further changes.
 
 ## Themes
 
-**Breaker settings → Appearance** has Dark (default), Light, Midnight (pure black), Glass, Ember and Ocean, plus Follow Windows.
+**Breaker settings → Appearance** has Dark (default), Light, Midnight (pure black), Glass, Ember and Ocean, plus Follow Windows. The **Look** option there picks Control Center (rounded cards and colored icons, the default) or Fluent+ (the classic list).
 You can set the accent (or follow Windows), the backdrop (solid, Mica, Acrylic) and its tint strength, the font and size,
 density, corner radius and animation speed including none. **Layout** chooses which categories appear in the sidebar and their
 order. Themes export to the same JSON file Foyer and Strata import, and **My Apps** can apply one theme to every installed suite app.

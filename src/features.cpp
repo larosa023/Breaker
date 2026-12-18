@@ -3,6 +3,7 @@
 #include "config.h"
 #include "json.h"
 #include "autoupdate.h"
+#include "tally.h"
 #include <tlhelp32.h>
 #include <shellapi.h>
 #include <algorithm>
@@ -191,6 +192,37 @@ void BuildHome(std::vector<Row>& rows) {
         rows.push_back(std::move(r));
     }
 
+    // ---- at a glance (Control Center look)
+    if (g_config.style != L"fluent") {
+        auto statTile = [&](const std::wstring& title, const std::wstring& value, const std::wstring& desc, wchar_t glyph, const wchar_t* cat, const wchar_t* target) {
+            Row r = Info(L"", title, desc, value);
+            r.tile = r.stat = true;
+            r.ctl = CtlLink;
+            r.target = target;
+            r.glyph = glyph;
+            r.tint = CategoryTint(cat);
+            rows.push_back(std::move(r));
+        };
+        if (g_config.tallyEnabled) {
+            tally::DayMap days;
+            int today = tally::Today();
+            tally::LoadRange(today, today, days);
+            long long total = 0, best = 0;
+            std::wstring top;
+            for (auto& kv : days[today]) { total += kv.second; if (kv.second > best) { best = kv.second; top = kv.first; } }
+            std::wstring desc = top.empty() ? L"Nothing recorded yet today" : L"Most: " + tally::NameOf(top, tally::LoadApps());
+            statTile(L"Screen time today", total > 0 ? tally::Dur(total) : L"0m", desc, 0xE916, L"screentime", L"breaker:screentime");
+        }
+        int n = CheckupCount();
+        statTile(L"PC Checkup", n == 0 ? L"All set" : std::to_wstring(n), n == 0 ? L"Every recommendation is applied" : n == 1 ? L"recommendation to review" : L"recommendations to review",
+                 0xE95E, L"checkup", L"breaker:checkup");
+        auto hist = HistoryList();
+        double weekAgo = (double)time(nullptr) - 7 * 86400.0;
+        int week = 0;
+        for (auto& e : hist) if (e.time >= weekAgo && !e.reverted) ++week;
+        statTile(L"Changes this week", std::to_wstring(week), week == 0 ? L"Nothing changed in the last 7 days" : L"Every one can be undone", 0xE81C, L"history", L"breaker:history");
+    }
+
     // ---- quick toggles
     for (auto& id : g_config.pinned) {
         const Def* d = FindDef(id);
@@ -198,6 +230,8 @@ void BuildHome(std::vector<Row>& rows) {
         Row r = RowFromDef(*d);
         r.group = L"Quick toggles";
         r.tile = true;
+        std::wstring cat = CategoryOf(d->page);
+        if (const Category* c = FindCategory(cat)) { r.glyph = c->glyph; r.tint = CategoryTint(cat); }
         rows.push_back(std::move(r));
     }
     if (g_config.pinned.empty())

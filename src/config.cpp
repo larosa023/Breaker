@@ -34,6 +34,7 @@ static const BoolField kBools[] = {
 static const StrField kStrs[] = {
     {L"theme", &Config::theme, {L"dark", L"light", L"midnight", L"glass", L"ember", L"ocean", L"system", L"custom"}},
     {L"backdrop", &Config::backdrop, {L"solid", L"mica", L"acrylic"}},
+    {L"style", &Config::style, {L"controlcenter", L"fluent"}},
     {L"density", &Config::density, {L"compact", L"comfortable"}},
     {L"iconSize", &Config::iconSize, {L"small", L"medium", L"large"}},
     {L"animation", &Config::animation, {L"none", L"fast", L"smooth", L"slow"}},

@@ -1,3 +1,18 @@
+## Breaker 1.4.0
+
+### New look: Control Center
+Breaker has a fresh design, inspired by the tiles in phone control centers.
+
+- **Sidebar:** every section has its own colored icon, and the selected one is easy to spot.
+- **Title strip:** back, forward and a rounded search box sit at the top of the window.
+- **Home:** three cards at the top show your screen time today, PC Checkup and changes this week; click one to open it. Quick toggles are big tiles with an icon that fill with color when they're on.
+- **Settings pages:** each page has its section's icon next to the title, and settings are grouped into rounded cards instead of one box per setting. Switches, menus and buttons are rounder too.
+- **Motion:** pages grow in with a small spring, switches bounce into place, and tiles lift when you point at them and squish a little when you click.
+- Corner radius, density, animation speed and every theme still apply. Dark and Light get slightly deeper, cooler colors.
+
+### Prefer the old look?
+**Breaker settings → Appearance → Look** switches between **Control Center** and **Fluent+**, the classic list that looks like Windows Settings.
+
 ## Breaker 1.3.1
 
 ### Fixed

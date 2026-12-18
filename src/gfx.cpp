@@ -217,6 +217,20 @@ Theme BuildThemeNamed(const Config& c, const wchar_t* themeId) {
         t.text = Rgb(0xF3F3F5); t.subtext = Rgb(0xA4A4AE); t.onAccent = Rgb(0x101014); t.scrim = Rgb(0x000000, 0.55f);
     }
 
+    // Control Center look: deeper, cooler neutrals, and the sidebar shares the window's background
+    if (c.style != L"fluent" && (id == L"dark" || id == L"light")) {
+        if (t.dark) {
+            t.bg = Rgb(0x141519); t.surface = Rgb(0x1F2128); t.surfaceStrong = Rgb(0x2C2F38);
+            t.hover = Rgb(0xFFFFFF, 0.06f); t.divider = Rgb(0xFFFFFF, 0.07f);
+            t.text = Rgb(0xF4F5F8); t.subtext = Rgb(0x9CA1AD);
+        } else {
+            t.bg = Rgb(0xF2F3F7); t.surface = Rgb(0xFFFFFF); t.surfaceStrong = Rgb(0xE7E9EF);
+            t.hover = Rgb(0x000000, 0.045f); t.divider = Rgb(0x000000, 0.07f);
+            t.text = Rgb(0x15171C); t.subtext = Rgb(0x5E6370);
+        }
+        t.bottomBg = t.bg;
+    }
+
     uint32_t accentRgb = c.useWindowsAccent ? (presetAccent ? presetAccent : WindowsAccentRgb()) : c.accentColor;
     t.accent = TuneAccent(Rgb(accentRgb), t.dark);
     if (Luminance(t.accent) < 0.5f) t.onAccent = Rgb(0xFFFFFF);

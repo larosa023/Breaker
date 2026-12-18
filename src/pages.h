@@ -36,6 +36,8 @@ struct Row {
     int chartHi = -1;              // bar drawn in the accent color (today)
     std::wstring chartUnit;        // scale label suffix, e.g. "h"
     std::vector<RowAction> actions;
+    wchar_t glyph = 0;             // Control Center tiles: icon (0 = none)
+    uint32_t tint = 0;             // Control Center tiles: icon color 0xRRGGBB (0 = accent)
 };
 
 using PageBuilder = void (*)(std::vector<Row>& rows);
@@ -64,6 +66,7 @@ extern const int kPageCount;
 const PageInfo* FindPage(const std::wstring& route);
 const Category* FindCategory(const std::wstring& id);
 std::wstring CategoryOf(const std::wstring& route);   // "system/display" -> "system"
+uint32_t CategoryTint(const std::wstring& id);         // Control Center icon color, 0xRRGGBB
 Row RowFromDef(const Def& d);
 void RegisterProviderHandlers();
 #include <set>

@@ -34,7 +34,7 @@ enum ZoneKind {
 enum Chip { ChipPin, ChipProfile, ChipWindows, ChipLink, ChipRecommended };
 enum Area { AreaSidebar, AreaContent, AreaSearch, AreaFilter };
 struct Zone { ZoneKind kind = ZNone; int idx = -1, sub = 0; D2D1_RECT_F r{}; };
-struct LRow { int row; float x, y, w, h, textW, descH, panelH; bool head; };
+struct LRow { int row; float x, y, w, h, textW, descH, panelH; bool head; bool first, last; };   // first/last: ends of a grouped card (Control Center)
 struct Toast {
     std::wstring text, action;
     std::function<void()> run;
@@ -63,7 +63,7 @@ static Theme g_theme;
 static UINT g_dpi = 96;
 static float g_scale = 1.0f, g_W = 0, g_H = 0;
 static IDWriteTextFormat *g_fUi, *g_fUiSemi, *g_fDesc, *g_fSmall, *g_fRight, *g_fGroup, *g_fTitle, *g_fIcon, *g_fIconSm, *g_fCap,
-    *g_fInput, *g_fCenter, *g_fMono, *g_fLogo;
+    *g_fInput, *g_fCenter, *g_fMono, *g_fLogo, *g_fBrand, *g_fTitleCC, *g_fHead, *g_fStat, *g_fIconLg;
 
 static std::wstring g_route = L"home", g_searchReturn = L"home";
 static std::vector<std::wstring> g_back, g_fwd;
@@ -107,6 +107,12 @@ static float Px2Dip(int v) { return v / g_scale; }
 static void Redraw() { if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE); }
 static bool Compact() { return g_config.density == L"compact"; }
 static float SideW() { return g_config.sidebarWidth; }
+// Control Center is the default look; Fluent+ (style "fluent") keeps the classic list.
+static bool CC() { return g_config.style != L"fluent"; }
+static float CardRad() { return CC() ? std::min(22.0f, g_theme.radius * 2.25f) : g_theme.radius; }
+static float CtlRad() { return CC() ? std::min(12.0f, g_theme.radius * 1.5f) : std::min(g_theme.radius, 6.0f); }
+static D2D1_COLOR_F TintOf(uint32_t rgb) { return rgb ? Rgb(rgb) : Rgb(0x5B9CFF); }
+static D2D1_COLOR_F OnTint() { return Rgb(0x0F1115); }
 static std::wstring RowKey(const Row& r) { return r.id.empty() ? L"#" + r.title : r.id; }
 static bool IsSetting(const Row& r) { return !r.id.empty() && r.ctl != CtlLink && r.ctl != CtlInfo; }
 
@@ -116,13 +122,48 @@ static float AnimK() {
 }
 static void StartAnim() { if (g_hwnd) SetTimer(g_hwnd, TIMER_ANIM, 15, nullptr); }
 
+// Springy motion for Control Center: a damped spring per key, stepped by real time so it runs at the same
+// speed however often the window paints. Slightly underdamped, so things settle with a small bounce.
+struct Spring { float x = 0, v = 0; DWORD at = 0; };
+static std::unordered_map<std::wstring, Spring> g_springs;
+static bool g_springMoving = false;
+static float SpringTo(const std::wstring& key, float target, float start) {
+    auto ins = g_springs.try_emplace(key);
+    Spring& s = ins.first->second;
+    DWORD now = GetTickCount();
+    if (ins.second) { s.x = start; s.at = now; }
+    if (g_config.animation == L"none") { s.x = target; s.v = 0; s.at = now; return target; }
+    const std::wstring& a = g_config.animation;
+    float k = a == L"fast" ? 520.0f : a == L"slow" ? 120.0f : 300.0f, c = 2 * 0.62f * std::sqrt(k);
+    float dt = std::min(0.05f, (now - s.at) / 1000.0f);
+    s.at = now;
+    for (float t = 0; t < dt; t += 0.004f) {
+        float h = std::min(0.004f, dt - t);
+        s.v += (k * (target - s.x) - c * s.v) * h;
+        s.x += s.v * h;
+    }
+    if (std::fabs(s.x - target) < 0.002f && std::fabs(s.v) < 0.02f) { s.x = target; s.v = 0; }
+    else { g_springMoving = true; StartAnim(); }
+    return s.x;
+}
+static void SpringKick(const std::wstring& key, float velocity) {
+    if (g_config.animation == L"none") return;
+    Spring& s = g_springs[key];
+    if (!s.at) s.at = GetTickCount();
+    s.v += velocity;
+    g_springMoving = true;
+    StartAnim();
+}
+// 0..1 with a little overshoot at the end (page entrance)
+static float BackOut(float p) { p = std::clamp(p, 0.0f, 1.0f) - 1; return 1 + 2.4f * p * p * p + 1.4f * p * p; }
+
 HWND UiWindow() { return g_hwnd; }
 std::wstring UiRoute() { return g_route; }
 
 // ============================================================ device resources
 static void ReleaseFormats() {
     IDWriteTextFormat** all[] = {&g_fUi, &g_fUiSemi, &g_fDesc, &g_fSmall, &g_fRight, &g_fGroup, &g_fTitle, &g_fIcon, &g_fIconSm,
-                                 &g_fCap, &g_fInput, &g_fCenter, &g_fMono, &g_fLogo};
+                                 &g_fCap, &g_fInput, &g_fCenter, &g_fMono, &g_fLogo, &g_fBrand, &g_fTitleCC, &g_fHead, &g_fStat, &g_fIconLg};
     for (auto p : all) SafeRelease(*p);
 }
 
@@ -154,6 +195,11 @@ static void CreateFormats() {
     g_fCenter = Format(ui, 12.5f * k, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);
     g_fMono = Format(MonoFont(), 11.5f * k, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false, true);
     g_fLogo = Format(display, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+    g_fBrand = Format(display, 17, DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+    g_fTitleCC = Format(display, 28 * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    g_fHead = Format(display, 15 * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    g_fStat = Format(display, 26 * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    g_fIconLg = Format(IconFont(), 19, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     g_measure.clear();
     g_layDirty = true;
 }
@@ -860,7 +906,7 @@ static float ActionW(const RowAction& a) { return std::max(34.0f, MeasureWidth(a
 static float ControlW(const Row& r) {
     if (IsSetting(r) && r.unavailable) return 190;
     switch (r.ctl) {
-        case CtlToggle: return 92;
+        case CtlToggle: return CC() ? 98.0f : 92.0f;
         case CtlChoice: return std::min(270.0f, MeasureWidth(ChoiceText(r), g_fUi) + 46);
         case CtlSlider: return 232;
         case CtlText: return (r.wide ? 300.0f : 210.0f);
@@ -886,8 +932,10 @@ static void Layout() {
     g_lay.clear();
     float left = ContentLeft(), cw = ContentWidth(), y = 6;
     const std::wstring* prev = nullptr;
-    int cols = std::clamp((int)((cw + 8) / 250), 1, 4), col = 0;
-    float tileW = (cw - (cols - 1) * 8) / cols, minH = Compact() ? 44.0f : 56.0f, padV = Compact() ? 9.0f : 13.0f;
+    bool cc = CC();
+    float gap = cc ? 12.0f : 8.0f;
+    int cols = std::clamp((int)((cw + gap) / (cc ? 230.0f : 250.0f)), 1, 4), col = 0;
+    float tileW = (cw - (cols - 1) * gap) / cols, minH = Compact() ? 44.0f : (cc ? 60.0f : 56.0f), padV = Compact() ? 9.0f : (cc ? 14.0f : 13.0f);
     bool lastTile = false;
     float tileH = 78;
     for (int vi = 0; vi < (int)g_vis.size(); ++vi) {
@@ -896,26 +944,26 @@ static void Layout() {
         L.row = g_vis[vi];
         L.head = !prev || *prev != r.group;
         if (L.head) {
-            if (lastTile && col != 0) y += tileH + 8;
+            if (lastTile && col != 0) y += tileH + gap;
             col = 0;
-            if (!r.group.empty()) y += (prev ? 16.0f : 2.0f) + 26;
-            else if (prev) y += 10;
+            if (!r.group.empty()) y += cc ? (prev ? 26.0f : 4.0f) + 32 : (prev ? 16.0f : 2.0f) + 26;
+            else if (prev) y += cc ? 14 : 10;
         }
         prev = &r.group;
         if (r.tile) {
-            int tcols = r.stat ? std::clamp((int)((cw + 8) / 200), 1, 3) : cols;
-            float tw = r.stat ? (cw - (tcols - 1) * 8) / tcols : tileW;
-            tileH = r.stat ? 100.0f : 78.0f;
-            L.x = left + col * (tw + 8);
+            int tcols = r.stat ? std::clamp((int)((cw + gap) / 200), 1, 3) : cols;
+            float tw = r.stat ? (cw - (tcols - 1) * gap) / tcols : tileW;
+            tileH = r.stat ? (cc ? 118.0f : 100.0f) : (cc ? 104.0f : 78.0f);
+            L.x = left + col * (tw + gap);
             L.y = y;
             L.w = tw;
             L.h = tileH;
             g_lay.push_back(L);
             lastTile = true;
-            if (++col >= tcols) { col = 0; y += tileH + 8; }
+            if (++col >= tcols) { col = 0; y += tileH + gap; }
             continue;
         }
-        if (lastTile && col != 0) { y += tileH + 8; col = 0; }
+        if (lastTile && col != 0) { y += tileH + gap; col = 0; }
         if (!r.chart.empty()) {
             L.x = left;
             L.y = y;
@@ -930,7 +978,8 @@ static void Layout() {
         float actionsW = 0;
         for (auto& a : r.actions) actionsW += ActionW(a) + 8;
         float infoW = HasInfo(r) ? 34.0f : 0.0f;
-        L.textW = std::max(150.0f, cw - 32 - ControlW(r) - actionsW - infoW - 14);
+        float iconW = cc && r.alert ? 50.0f : 0.0f;
+        L.textW = std::max(150.0f, cw - (cc ? 36 : 32) - ControlW(r) - actionsW - infoW - iconW - 14);
         L.descH = r.desc.empty() ? 0 : CachedHeight(r.desc, g_fDesc, L.textW, L'd');
         float h = padV * 2 + 19 + (L.descH > 0 ? L.descH + 3 : 0) + (r.where.empty() ? 0 : 17) + (r.bar >= 0 ? 12 : 0);
         L.h = std::max(minH, h);
@@ -943,9 +992,27 @@ static void Layout() {
         L.y = y;
         L.w = cw;
         g_lay.push_back(L);
-        y += L.h + kRowGap;
+        y += L.h + (cc ? 0.0f : kRowGap);
     }
-    if (lastTile && col != 0) y += tileH + 8;
+    if (lastTile && col != 0) y += tileH + gap;
+    // Control Center draws each run of plain rows in a group as one card: mark where the cards start and end,
+    // and leave a gap after each card (warning rows are cards of their own).
+    if (cc) {
+        float shift = 0;
+        for (size_t i = 0; i < g_lay.size(); ++i) {
+            LRow& L = g_lay[i];
+            L.y += shift;
+            const Row& r = g_rows[L.row];
+            if (r.tile || !r.chart.empty()) { L.first = L.last = false; continue; }
+            const LRow* p = i > 0 ? &g_lay[i - 1] : nullptr;
+            const LRow* n = i + 1 < g_lay.size() ? &g_lay[i + 1] : nullptr;
+            auto plain = [](const LRow* x) { const Row& rr = g_rows[x->row]; return !rr.tile && rr.chart.empty(); };
+            L.first = !p || L.head || !plain(p) || r.alert || g_rows[p->row].alert;
+            L.last = !n || n->head || !plain(n) || r.alert || g_rows[n->row].alert;
+            if (L.last) shift += 10;
+        }
+        y += shift;
+    }
     g_contentH = y + 36;
     g_layDirty = false;
 }
@@ -990,11 +1057,11 @@ static void AccAdd(const Zone& z, const std::wstring& name, long role, long stat
 }
 
 static void DrawPill(const D2D1_RECT_F& r, const std::wstring& text, bool hot, bool primary) {
-    float rad = std::min(g_theme.radius, 6.0f);
+    float rad = CtlRad();
     D2D1_COLOR_F bg = primary ? g_theme.accent : g_theme.surfaceStrong;
     if (hot) bg = Mix(bg, primary ? g_theme.onAccent : g_theme.text, 0.12f);
     g_cv.FillRound(r, rad, bg);
-    if (!primary) g_cv.StrokeRound(r, rad, g_theme.divider);
+    if (!primary && !CC()) g_cv.StrokeRound(r, rad, g_theme.divider);
     g_cv.Text(text, g_fCenter, r, primary ? g_theme.onAccent : g_theme.text);
 }
 
@@ -1009,6 +1076,17 @@ static void DrawToggle(float x, float cy, const std::wstring& key, bool on, floa
     g_cv.Circle(x + 10 + t * 20, cy, 6.0f + t * 0.5f, Alpha(Mix(g_theme.subtext, g_theme.onAccent, t), opacity));
 }
 
+// Control Center switch: 46 x 28 track, white knob that springs across
+static void DrawToggleCC(float x, float cy, const std::wstring& key, bool on, float opacity) {
+    float t = SpringTo(L"tog:" + key, on ? 1.0f : 0.0f, on ? 1.0f : 0.0f), tc = std::clamp(t, 0.0f, 1.0f);
+    D2D1_RECT_F track = R(x, cy - 14, x + 46, cy + 14);
+    D2D1_COLOR_F off = g_theme.dark ? Rgb(0xFFFFFF, 0.16f) : Rgb(0x000000, 0.13f);
+    g_cv.FillRound(track, 14, Alpha(Mix(off, g_theme.accent, tc), opacity));
+    float kx = std::clamp(x + 14 + t * 18, x + 12.0f, x + 34.0f);
+    g_cv.Circle(kx, cy + 1, 11.5f, Rgb(0x000000, 0.18f * opacity));
+    g_cv.Circle(kx, cy, 11, Alpha(Rgb(0xFFFFFF), opacity));
+}
+
 static void DrawLogo(float x, float cy) {
     D2D1_RECT_F box = R(x, cy - 10, x + 20, cy + 10);
     g_cv.FillRound(box, 5, g_theme.accent);
@@ -1016,34 +1094,86 @@ static void DrawLogo(float x, float cy) {
     g_cv.FillRound(R(x + 5, cy + 3, x + 15, cy + 5.5f), 1.2f, g_theme.onAccent);
 }
 
-static void PaintSidebar() {
-    float sw = SideW();
-    g_cv.Fill(R(0, 0, sw, g_H), Alpha(g_theme.bottomBg, g_theme.backdrop ? g_theme.opacity * 0.9f : 1.0f));
-    g_cv.Fill(R(sw - 1, 0, sw, g_H), g_theme.divider);
-    // back / forward + name
-    D2D1_RECT_F back = R(8, 7, 38, 37), fwd = R(40, 7, 70, 37);
-    if (Hot(ZBack, 0) && !g_back.empty()) g_cv.FillRound(back, 6, g_theme.hover);
-    if (Hot(ZFwd, 0) && !g_fwd.empty()) g_cv.FillRound(fwd, 6, g_theme.hover);
+// Back and forward buttons (sidebar top in Fluent+, title strip in Control Center)
+static void PaintNavButtons(float x, float y) {
+    D2D1_RECT_F back = R(x, y, x + 30, y + 30), fwd = R(x + 32, y, x + 62, y + 30);
+    float rad = CC() ? 15.0f : 6.0f;
+    if (Hot(ZBack, 0) && !g_back.empty()) g_cv.FillRound(back, rad, g_theme.hover);
+    if (Hot(ZFwd, 0) && !g_fwd.empty()) g_cv.FillRound(fwd, rad, g_theme.hover);
     g_cv.Glyph(0xE72B, g_fIconSm, back, Alpha(g_theme.text, g_back.empty() ? 0.3f : 0.9f));
     g_cv.Glyph(0xE72A, g_fIconSm, fwd, Alpha(g_theme.text, g_fwd.empty() ? 0.3f : 0.9f));
     AddZone(ZBack, 0, back);
     AddZone(ZFwd, 0, fwd);
     AccAdd(g_zones[g_zones.size() - 2], L"Back", ROLE_SYSTEM_PUSHBUTTON, g_back.empty() ? STATE_SYSTEM_UNAVAILABLE : 0, L"", L"", L"Press");
-    DrawLogo(80, 22);
-    g_cv.Text(L"Breaker", g_fLogo, R(108, 8, sw - 8, 36), g_theme.text);
+}
 
-    // search
-    D2D1_RECT_F box = R(12, 50, sw - 12, 84);
+// The search box (sidebar in Fluent+, title strip in Control Center). Text starts 34 px in, which the click
+// handler relies on to place the caret.
+static void PaintSearchBox(const D2D1_RECT_F& box, float rad, D2D1_COLOR_F fill) {
     bool focused = g_area == AreaSearch && !g_prompt.open;
-    g_cv.FillRound(box, std::min(g_theme.radius, 8.0f), Alpha(g_theme.surface, g_theme.backdrop ? 0.7f : 1.0f));
-    g_cv.StrokeRound(box, std::min(g_theme.radius, 8.0f), focused ? g_theme.accent : g_theme.divider, focused ? 1.6f : 1.0f);
+    g_cv.FillRound(box, rad, fill);
+    if (focused || !CC()) g_cv.StrokeRound(box, rad, focused ? g_theme.accent : g_theme.divider, focused ? 1.6f : 1.0f);
     g_cv.Glyph(0xE721, g_fIconSm, R(box.left + 6, box.top, box.left + 32, box.bottom), g_theme.subtext);
-    D2D1_RECT_F in = R(box.left + 34, box.top + 2, box.right - 8, box.bottom - 2);
+    D2D1_RECT_F in = R(box.left + 34, box.top + 2, box.right - (CC() ? 14 : 8), box.bottom - 2);
     if (g_search.text.empty() && !focused) g_cv.Text(L"Search settings", g_fUi, in, g_theme.subtext);
     if (g_search.text.empty()) g_cv.Text(L"Ctrl+K", g_fRight, R(in.left, in.top, in.right - 2, in.bottom), Alpha(g_theme.subtext, 0.7f));
     g_search.Draw(g_cv, g_fInput, in, g_theme.text, Alpha(g_theme.accent, 0.35f), g_theme.text, focused);
     AddZone(ZSearch, 0, box);
     AccAdd(g_zones.back(), L"Search settings", ROLE_SYSTEM_TEXT, STATE_SYSTEM_FOCUSABLE | (focused ? STATE_SYSTEM_FOCUSED : 0), g_search.text);
+}
+
+static void PaintSidebarCC() {
+    float sw = SideW();
+    g_cv.Fill(R(0, 0, sw, g_H), g_theme.backdrop ? Alpha(g_theme.bg, g_theme.opacity * 0.72f) : g_theme.bg);
+    // logo: a light rounded square with a bolt, then the name
+    D2D1_RECT_F lb = R(18, 9, 46, 37);
+    g_cv.FillRound(lb, 9, g_theme.dark ? Rgb(0xFFFFFF) : Rgb(0x15171C));
+    g_cv.Glyph(0xE945, g_fIcon, lb, g_theme.dark ? Rgb(0x15171C) : Rgb(0xFFFFFF));
+    g_cv.Text(L"Breaker", g_fBrand, R(56, 6, sw - 8, 40), g_theme.text);
+
+    auto cats = SideCats();
+    std::wstring current = g_route == L"search" ? L"" : CategoryOf(g_route);
+    float itemH = Compact() ? 34.0f : 40.0f, y = 58;
+    float bottomY = g_H - itemH - 12;
+    if (cats.size() > 1) itemH = std::clamp((bottomY - 6 - y - 20) / (float)(cats.size() - 1), 26.0f, itemH);
+    int prevGroup = 0;
+    for (int i = 0; i < (int)cats.size(); ++i) {
+        const Category* c = cats[i];
+        bool last = c->group == 2;
+        if (!last && c->group != prevGroup) { g_cv.Fill(R(22, y + 6, sw - 22, y + 7), g_theme.divider); y += 14; prevGroup = c->group; }
+        float iy = last ? bottomY : y;
+        if (!last && iy + itemH > bottomY - 6) continue;
+        D2D1_RECT_F r = R(10, iy, sw - 10, iy + itemH - 3);
+        bool sel = current == c->id, hot = Hot(ZSide, i);
+        float rad = std::min(12.0f, (r.bottom - r.top) / 2);
+        if (sel) g_cv.FillRound(r, rad, g_theme.dark ? Rgb(0xFFFFFF, 0.075f) : Rgb(0x000000, 0.06f));
+        else if (hot) g_cv.FillRound(r, rad, g_theme.hover);
+        if (g_kb && g_area == AreaSidebar && g_sideFocus == i) g_cv.StrokeRound(r, rad, g_theme.accent, 1.6f);
+        float cy = (r.top + r.bottom) / 2, sq = std::min(26.0f, r.bottom - r.top - 6);
+        D2D1_RECT_F ib = R(r.left + 8, cy - sq / 2, r.left + 8 + sq, cy + sq / 2);
+        g_cv.FillRound(ib, sq * 0.31f, Rgb(CategoryTint(c->id)));
+        g_cv.Glyph(c->glyph, g_fIconSm, ib, OnTint());
+        g_cv.Text(c->name, sel ? g_fUiSemi : g_fUi, R(ib.right + 12, r.top, r.right - 8, r.bottom), sel ? g_theme.text : Alpha(g_theme.text, 0.86f));
+        if (wcscmp(c->id, L"watchdog") == 0 && !WatchdogDrift().empty()) g_cv.Circle(r.right - 14, cy, 4, g_theme.accent);
+        if (wcscmp(c->id, L"settings") == 0 && AutoUpdateAvailable()) g_cv.Circle(r.right - 14, cy, 4, g_theme.accent);
+        AddZone(ZSide, i, r);
+        AccAdd(g_zones.back(), c->name, ROLE_SYSTEM_LISTITEM, STATE_SYSTEM_SELECTABLE | STATE_SYSTEM_FOCUSABLE | (sel ? STATE_SYSTEM_SELECTED : 0), L"", L"", L"Open");
+        if (!last) y += itemH;
+    }
+}
+
+static void PaintSidebar() {
+    if (CC()) { PaintSidebarCC(); return; }
+    float sw = SideW();
+    g_cv.Fill(R(0, 0, sw, g_H), Alpha(g_theme.bottomBg, g_theme.backdrop ? g_theme.opacity * 0.9f : 1.0f));
+    g_cv.Fill(R(sw - 1, 0, sw, g_H), g_theme.divider);
+    // back / forward + name
+    PaintNavButtons(8, 7);
+    DrawLogo(80, 22);
+    g_cv.Text(L"Breaker", g_fLogo, R(108, 8, sw - 8, 36), g_theme.text);
+
+    // search
+    PaintSearchBox(R(12, 50, sw - 12, 84), std::min(g_theme.radius, 8.0f), Alpha(g_theme.surface, g_theme.backdrop ? 0.7f : 1.0f));
 
     // categories; Breaker settings is pinned to the bottom
     auto cats = SideCats();
@@ -1102,9 +1232,18 @@ static void PaintHeader() {
     const PageInfo* page = FindPage(g_route);
     std::wstring cat = CategoryOf(g_route);
     const Category* c = g_route == L"search" ? nullptr : FindCategory(cat);
+    bool cc = CC();
+    // Control Center: back / forward and a pill search box in the title strip, instead of breadcrumbs
+    if (cc) {
+        float sx = SideW() + 14;
+        PaintNavButtons(sx, 7);
+        float maxW = g_W - 3 * kCapW - 170 - (sx + 72);
+        if (maxW > 160) PaintSearchBox(R(sx + 72, 6, sx + 72 + std::min(380.0f, maxW), 38), 16, Surface());
+        else PaintSearchBox(R(sx + 72, 6, sx + 72 + 160, 38), 16, Surface());
+    }
     // breadcrumbs
     float x = left;
-    if (c) {
+    if (c && !cc) {
         float w = MeasureWidth(c->name, g_fSmall) + 4;
         D2D1_RECT_F r = R(x, 12, x + w, 34);
         g_cv.Text(c->name, g_fSmall, r, Hot(ZCrumb, 0) ? g_theme.text : g_theme.subtext);
@@ -1120,15 +1259,28 @@ static void PaintHeader() {
     std::wstring wl = L"Windows Settings \x2197";
     float ww = MeasureWidth(wl, g_fSmall) + 18;
     D2D1_RECT_F wr = R(g_W - 3 * kCapW - ww - 10, 9, g_W - 3 * kCapW - 10, 33);
-    if (Hot(ZWinSettings, 0)) g_cv.FillRound(wr, 6, g_theme.hover);
+    if (Hot(ZWinSettings, 0)) g_cv.FillRound(wr, cc ? 12.0f : 6.0f, g_theme.hover);
     g_cv.Text(wl, g_fSmall, R(wr.left + 9, wr.top, wr.right, wr.bottom), g_theme.subtext);
     AddZone(ZWinSettings, 0, wr);
     AccAdd(g_zones.back(), L"Open this page in Windows Settings", ROLE_SYSTEM_PUSHBUTTON, 0, L"", L"", L"Press");
     PaintCaption();
 
     y = kTitleH + 4;
-    g_cv.Text(PageTitle(), g_fTitle, R(left, y, left + cw, y + 38), g_theme.text);
-    y += 42;
+    if (cc) {
+        y += 8;
+        float tx = left;
+        if (c) {   // the category's colored icon next to the title
+            D2D1_RECT_F ib = R(left, y + 2, left + 44, y + 46);
+            g_cv.FillRound(ib, 13, Rgb(CategoryTint(c->id)));
+            g_cv.Glyph(c->glyph, g_fIconLg, ib, OnTint());
+            tx += 58;
+        }
+        g_cv.Text(PageTitle(), g_fTitleCC, R(tx, y, left + cw, y + 48), g_theme.text);
+        y += 58;
+    } else {
+        g_cv.Text(PageTitle(), g_fTitle, R(left, y, left + cw, y + 38), g_theme.text);
+        y += 42;
+    }
     if (g_route == L"search") {
         std::wstring n = g_rows.empty() ? L"Nothing matches. Try another word, like \"dark\", \"startup\" or \"mouse\"." : std::to_wstring(g_rows.size()) + (g_rows.size() == 1 ? L" result" : L" results") + L". Change settings right here, or press Enter on one to see where it lives.";
         g_cv.Text(n, g_fDesc, R(left, y, left + cw, y + 34), g_theme.subtext);
@@ -1143,25 +1295,32 @@ static void PaintHeader() {
     if (tabs.size() > 1) {
         float tx = left;
         for (int i = 0; i < (int)tabs.size(); ++i) {
-            float w = MeasureWidth(tabs[i]->title, g_fUi) + 24;
-            if (tx + w > left + cw) { tx = left; y += 34; }
-            D2D1_RECT_F r = R(tx, y, tx + w, y + 30);
+            float th = cc ? 34.0f : 30.0f, w = MeasureWidth(tabs[i]->title, g_fUi) + (cc ? 30 : 24);
+            if (tx + w > left + cw) { tx = left; y += th + 4; }
+            D2D1_RECT_F r = R(tx, y, tx + w, y + th);
             bool sel = g_route == tabs[i]->route;
-            if (sel) g_cv.FillRound(r, 15, g_theme.accent);
-            else if (Hot(ZTab, i)) g_cv.FillRound(r, 15, g_theme.hover);
-            else g_cv.StrokeRound(r, 15, g_theme.divider);
-            g_cv.Text(tabs[i]->title, g_fCenter, r, sel ? g_theme.onAccent : g_theme.text);
+            if (cc) {   // selected tab is a solid light pill, the others sit on the card color
+                if (sel) g_cv.FillRound(r, th / 2, g_theme.text);
+                else g_cv.FillRound(r, th / 2, Hot(ZTab, i) ? Mix(Surface(), g_theme.text, 0.06f) : Surface());
+                g_cv.Text(tabs[i]->title, sel ? g_fUiSemi : g_fUi, R(r.left + 15, r.top, r.right - 4, r.bottom), sel ? g_theme.bg : g_theme.text);
+            } else {
+                if (sel) g_cv.FillRound(r, 15, g_theme.accent);
+                else if (Hot(ZTab, i)) g_cv.FillRound(r, 15, g_theme.hover);
+                else g_cv.StrokeRound(r, 15, g_theme.divider);
+                g_cv.Text(tabs[i]->title, g_fCenter, r, sel ? g_theme.onAccent : g_theme.text);
+            }
             AddZone(ZTab, i, r);
             AccAdd(g_zones.back(), tabs[i]->title, ROLE_SYSTEM_PAGETAB, STATE_SYSTEM_SELECTABLE | (sel ? STATE_SYSTEM_SELECTED : 0), L"", L"", L"Switch");
-            tx += w + 6;
+            tx += w + (cc ? 8 : 6);
         }
-        y += 40;
+        y += cc ? 48 : 40;
     }
     if (page && page->filter && g_route != L"search") {
-        D2D1_RECT_F box = R(left, y, left + std::min(cw, 320.0f), y + 32);
+        D2D1_RECT_F box = R(left, y, left + std::min(cw, 320.0f), y + (cc ? 34 : 32));
         bool focused = g_area == AreaFilter && !g_prompt.open;
-        g_cv.FillRound(box, 6, Surface());
-        g_cv.StrokeRound(box, 6, focused ? g_theme.accent : g_theme.divider, focused ? 1.6f : 1.0f);
+        float frad = cc ? 17.0f : 6.0f;
+        g_cv.FillRound(box, frad, Surface());
+        if (!cc || focused) g_cv.StrokeRound(box, frad, focused ? g_theme.accent : g_theme.divider, focused ? 1.6f : 1.0f);
         g_cv.Glyph(0xE71C, g_fIconSm, R(box.left + 4, box.top, box.left + 30, box.bottom), g_theme.subtext);
         D2D1_RECT_F in = R(box.left + 32, box.top + 2, box.right - 8, box.bottom - 2);
         if (g_filter.text.empty() && !focused) g_cv.Text(L"Filter this list  (Ctrl+F)", g_fUi, in, g_theme.subtext);
@@ -1173,7 +1332,75 @@ static void PaintHeader() {
     g_headerBottom = y + 2;
 }
 
+// Control Center tiles: lift on hover, a quick springy press when clicked. Returns the card to draw in and
+// sets the render target's transform (restore it with the returned matrix).
+static D2D1_MATRIX_3X2_F TileMotion(const Row& r, int vi, D2D1_RECT_F& card) {
+    D2D1_MATRIX_3X2_F old;
+    g_rt->GetTransform(&old);
+    std::wstring key = RowKey(r);
+    float lift = SpringTo(L"lift:" + key, Hot(ZTile, vi) ? 1.0f : 0.0f, 0.0f);
+    float press = SpringTo(L"press:" + key, 0.0f, 0.0f);
+    card.top -= 2 * lift;
+    card.bottom -= 2 * lift;
+    if (lift > 0.01f) g_cv.FillRound(R(card.left + 4, card.top + 6, card.right - 4, card.bottom + 5), CardRad(), Rgb(0x000000, (g_theme.dark ? 0.28f : 0.10f) * std::min(1.0f, lift)));
+    float sc = 1 - 0.04f * press;
+    if (std::fabs(sc - 1) > 0.001f)
+        g_rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F((card.left + card.right) / 2, (card.top + card.bottom) / 2)) * old);
+    return old;
+}
+
+static void PaintStatCC(const LRow& L, int vi, float top) {
+    const Row& r = g_rows[L.row];
+    D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h);
+    AddZone(ZTile, vi, card);
+    size_t zone = g_zones.size() - 1;
+    D2D1_MATRIX_3X2_F old = TileMotion(r, vi, card);
+    g_cv.FillRound(card, CardRad(), Hot(ZTile, vi) ? Mix(Surface(), g_theme.text, 0.035f) : Surface());
+    if (!g_theme.dark) g_cv.StrokeRound(card, CardRad(), g_theme.divider);
+    if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, CardRad(), g_theme.accent, 2);
+    float tx = card.left + 18;
+    if (r.glyph) {
+        D2D1_RECT_F ib = R(card.left + 16, card.top + 16, card.left + 48, card.top + 48);
+        g_cv.FillRound(ib, 10, TintOf(r.tint));
+        g_cv.Glyph(r.glyph, g_fIcon, ib, OnTint());
+        g_cv.Text(r.title, g_fUiSemi, R(card.left + 58, card.top + 16, card.right - 14, card.top + 48), g_theme.subtext);
+    } else g_cv.Text(r.title, g_fUiSemi, R(tx, card.top + 16, card.right - 14, card.top + 40), g_theme.subtext);
+    g_cv.Text(r.valueText, g_fStat, R(tx, card.top + 52, card.right - 14, card.top + 88), g_theme.text);
+    bool up = StartsWith(r.desc, L"\x25B2"), down = StartsWith(r.desc, L"\x25BC");
+    g_cv.Text(r.desc, g_fSmall, R(tx, card.top + 88, card.right - 14, card.bottom - 8), up || down ? Alpha(g_theme.accent, 0.95f) : g_theme.subtext);
+    g_rt->SetTransform(old);
+    AccAdd(g_zones[zone], r.title, r.ctl == CtlLink ? ROLE_SYSTEM_LINK : ROLE_SYSTEM_STATICTEXT, STATE_SYSTEM_FOCUSABLE | (g_focus == vi && g_area == AreaContent ? STATE_SYSTEM_FOCUSED : 0), r.valueText, r.desc, r.ctl == CtlLink ? L"Open" : L"");
+}
+
+static void PaintTileCC(const LRow& L, int vi, float top) {
+    const Row& r = g_rows[L.row];
+    D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h);
+    AddZone(ZTile, vi, card);
+    size_t zone = g_zones.size() - 1;
+    bool hot = Hot(ZTile, vi), on = r.ctl == CtlToggle && r.value == L"1" && r.known;
+    float t = std::clamp(SpringTo(L"tile:" + RowKey(r), on ? 1.0f : 0.0f, on ? 1.0f : 0.0f), 0.0f, 1.0f);
+    D2D1_MATRIX_3X2_F old = TileMotion(r, vi, card);
+    if (t > 0.01f) g_cv.FillRound(R(card.left + 6, card.top + 8, card.right - 6, card.bottom + 6), CardRad(), Alpha(g_theme.accent, 0.22f * t));   // soft glow
+    D2D1_COLOR_F bg = Mix(Surface(), g_theme.accent, t);
+    if (hot) bg = Mix(bg, t > 0.5f ? g_theme.onAccent : g_theme.text, 0.05f);
+    g_cv.FillRound(card, CardRad(), bg);
+    if (!g_theme.dark && t < 0.5f) g_cv.StrokeRound(card, CardRad(), g_theme.divider);
+    if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, CardRad(), t > 0.5f ? g_theme.onAccent : g_theme.accent, 2);
+    float op = r.known && !r.unavailable ? 1.0f : 0.45f;
+    D2D1_COLOR_F fg = Mix(g_theme.text, g_theme.onAccent, t), sub = Mix(g_theme.subtext, Alpha(g_theme.onAccent, 0.8f), t);
+    float icx = card.left + 33, icy = card.top + 33;
+    g_cv.Circle(icx, icy, 17, Alpha(Mix(TintOf(r.tint), Rgb(0xFFFFFF), t * 0.9f), op));
+    g_cv.Glyph(r.glyph ? r.glyph : (wchar_t)0xE713, g_fIcon, R(icx - 17, icy - 17, icx + 17, icy + 17), Mix(OnTint(), g_theme.accent, t));
+    g_cv.Text(r.title, g_fUiSemi, R(card.left + 16, card.bottom - 50, card.right - 14, card.bottom - 30), Alpha(fg, op));
+    std::wstring state = !r.known ? L"\x2026" : r.unavailable ? L"Not available" : r.ctl == CtlToggle ? (on ? L"On" : L"Off") : r.ctl == CtlChoice ? ChoiceText(r) : r.value + r.unit;
+    g_cv.Text(state, g_fSmall, R(card.left + 16, card.bottom - 30, card.right - 14, card.bottom - 12), Alpha(sub, op));
+    g_rt->SetTransform(old);
+    AccAdd(g_zones[zone], r.title, r.ctl == CtlToggle ? ROLE_SYSTEM_CHECKBUTTON : ROLE_SYSTEM_PUSHBUTTON,
+           STATE_SYSTEM_FOCUSABLE | (on ? STATE_SYSTEM_CHECKED : 0) | (g_focus == vi && g_area == AreaContent ? STATE_SYSTEM_FOCUSED : 0), state, r.desc, L"Toggle");
+}
+
 static void PaintStat(const LRow& L, int vi, float top) {
+    if (CC()) { PaintStatCC(L, vi, top); return; }
     const Row& r = g_rows[L.row];
     D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h);
     g_cv.FillRound(card, g_theme.radius, Surface());
@@ -1192,9 +1419,9 @@ static void PaintStat(const LRow& L, int vi, float top) {
 static void PaintChart(const LRow& L, int vi, float top) {
     const Row& r = g_rows[L.row];
     D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h);
-    g_cv.FillRound(card, g_theme.radius, Surface());
-    if (!g_theme.dark) g_cv.StrokeRound(card, g_theme.radius, g_theme.divider);
-    if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, g_theme.radius, g_theme.accent, 2);
+    g_cv.FillRound(card, CardRad(), Surface());
+    if (!g_theme.dark) g_cv.StrokeRound(card, CardRad(), g_theme.divider);
+    if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, CardRad(), g_theme.accent, 2);
     AddZone(ZRow, vi, card);
     g_cv.Text(r.title, g_fUiSemi, R(card.left + 16, card.top + 12, card.left + L.w / 2, card.top + 32), g_theme.text);
     if (!r.valueText.empty()) g_cv.Text(r.valueText, g_fRight, R(card.left + L.w / 2, card.top + 12, card.right - 16, card.top + 32), g_theme.subtext);
@@ -1242,6 +1469,7 @@ static void PaintChart(const LRow& L, int vi, float top) {
 static void PaintTile(const LRow& L, int vi, float top) {
     const Row& r = g_rows[L.row];
     if (r.stat) { PaintStat(L, vi, top); return; }
+    if (CC()) { PaintTileCC(L, vi, top); return; }
     D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h);
     bool hot = Hot(ZTile, vi), on = r.ctl == CtlToggle && r.value == L"1" && r.known;
     D2D1_COLOR_F bg = on ? Mix(Surface(), g_theme.accent, g_theme.dark ? 0.16f : 0.12f) : Surface();
@@ -1265,18 +1493,34 @@ static void PaintRow(const LRow& L, int vi, float top) {
     D2D1_RECT_F card = R(L.x, top, L.x + L.w, top + L.h), body = R(L.x, top, L.x + L.w, top + bodyH);
     bool rowHot = g_hot.idx == vi && (g_hot.kind == ZRow || g_hot.kind == ZToggle || g_hot.kind == ZChoice || g_hot.kind == ZSlider || g_hot.kind == ZText ||
                                       g_hot.kind == ZInfo || g_hot.kind == ZAction || g_hot.kind == ZChip);
-    D2D1_COLOR_F bg = Surface();
-    if (r.alert) bg = Mix(bg, g_theme.accent, 0.10f);
-    if (rowHot && (setting || r.ctl == CtlLink)) bg = Mix(bg, g_theme.text, 0.045f);
-    g_cv.FillRound(card, rad, bg);
-    if (!g_theme.dark || r.alert) g_cv.StrokeRound(card, rad, r.alert ? Alpha(g_theme.accent, 0.5f) : g_theme.divider);
-    if (g_flash > 0.01f && g_flashKey == key) g_cv.StrokeRound(card, rad, Alpha(g_theme.accent, g_flash), 2);
-    if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, rad, g_theme.accent, 2);
+    bool cc = CC();
+    if (cc) {
+        // the card behind is drawn by PaintRows; here only the hover, the divider and focus rings
+        D2D1_RECT_F inset = R(card.left + 6, top + (L.first ? 6 : 3), card.right - 6, top + bodyH - (L.last && !expanded ? 6 : 3));
+        float irad = std::max(0.0f, CardRad() - 6);
+        if (!L.first) g_cv.Fill(R(card.left + 18, top, card.right - 18, top + 1), g_theme.divider);
+        if (rowHot && (setting || r.ctl == CtlLink)) g_cv.FillRound(inset, irad, g_theme.hover);
+        if (g_flash > 0.01f && g_flashKey == key) g_cv.StrokeRound(inset, irad, Alpha(g_theme.accent, g_flash), 2);
+        if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(inset, irad, g_theme.accent, 2);
+        if (r.alert) {
+            D2D1_RECT_F ib = R(card.left + 16, cy - 18, card.left + 52, cy + 18);
+            g_cv.FillRound(ib, 10, Rgb(0xFFC542));
+            g_cv.Glyph(0xE7BA, g_fIcon, ib, OnTint());
+        }
+    } else {
+        D2D1_COLOR_F bg = Surface();
+        if (r.alert) bg = Mix(bg, g_theme.accent, 0.10f);
+        if (rowHot && (setting || r.ctl == CtlLink)) bg = Mix(bg, g_theme.text, 0.045f);
+        g_cv.FillRound(card, rad, bg);
+        if (!g_theme.dark || r.alert) g_cv.StrokeRound(card, rad, r.alert ? Alpha(g_theme.accent, 0.5f) : g_theme.divider);
+        if (g_flash > 0.01f && g_flashKey == key) g_cv.StrokeRound(card, rad, Alpha(g_theme.accent, g_flash), 2);
+        if (g_kb && g_area == AreaContent && g_focus == vi) g_cv.StrokeRound(card, rad, g_theme.accent, 2);
+    }
     AddZone(ZRow, vi, body);
     size_t rowZone = g_zones.size() - 1;
 
     // ---- right side, laid out from the right edge inwards
-    float x = card.right - 14;
+    float x = card.right - (cc ? 18 : 14);
     float opacity = setting && (!r.known || r.unavailable) ? 0.4f : 1.0f;
     if (HasInfo(r)) {
         D2D1_RECT_F ir = R(x - 28, cy - 14, x, cy + 14);
@@ -1296,11 +1540,13 @@ static void PaintRow(const LRow& L, int vi, float top) {
         accValue = L"Not available on this PC";
     } else if (r.ctl == CtlToggle) {
         bool on = r.value == L"1";
-        D2D1_RECT_F tr = R(x - 40, cy - 14, x, cy + 14);
-        DrawToggle(x - 40, cy, key, on && r.known, opacity);
-        g_cv.Text(!r.known ? L"" : on ? L"On" : L"Off", g_fRight, R(x - 92, top, x - 50, top + bodyH), g_theme.subtext);
-        AddZone(ZToggle, vi, R(x - 92, tr.top, x, tr.bottom));
-        x -= 92;
+        float tw = cc ? 46.0f : 40.0f, cw = ControlW(r);
+        D2D1_RECT_F tr = R(x - tw, cy - 14, x, cy + 14);
+        if (cc) DrawToggleCC(x - tw, cy, key, on && r.known, opacity);
+        else DrawToggle(x - tw, cy, key, on && r.known, opacity);
+        g_cv.Text(!r.known ? L"" : on ? L"On" : L"Off", g_fRight, R(x - cw, top, x - tw - 10, top + bodyH), g_theme.subtext);
+        AddZone(ZToggle, vi, R(x - cw, tr.top, x, tr.bottom));
+        x -= cw;
         accRole = ROLE_SYSTEM_CHECKBUTTON;
         accState |= on ? STATE_SYSTEM_CHECKED : 0;
         accValue = on ? L"On" : L"Off";
@@ -1308,9 +1554,9 @@ static void PaintRow(const LRow& L, int vi, float top) {
     } else if (r.ctl == CtlChoice) {
         std::wstring label = r.known ? ChoiceText(r) : L"\x2026";
         float w = ControlW(r);
-        D2D1_RECT_F cr = R(x - w, cy - 15, x, cy + 15);
-        g_cv.FillRound(cr, std::min(rad, 6.0f), Hot(ZChoice, vi) ? Mix(g_theme.surfaceStrong, g_theme.text, 0.08f) : g_theme.surfaceStrong);
-        g_cv.StrokeRound(cr, std::min(rad, 6.0f), g_theme.divider);
+        D2D1_RECT_F cr = cc ? R(x - w, cy - 17, x, cy + 17) : R(x - w, cy - 15, x, cy + 15);
+        g_cv.FillRound(cr, CtlRad(), Hot(ZChoice, vi) ? Mix(g_theme.surfaceStrong, g_theme.text, 0.08f) : g_theme.surfaceStrong);
+        if (!cc) g_cv.StrokeRound(cr, CtlRad(), g_theme.divider);
         g_cv.Text(label, g_fUi, R(cr.left + 12, cr.top, cr.right - 28, cr.bottom), Alpha(g_theme.text, opacity));
         g_cv.Glyph(0xE70D, g_fCap, R(cr.right - 26, cr.top, cr.right - 6, cr.bottom), g_theme.subtext);
         AddZone(ZChoice, vi, cr);
@@ -1335,9 +1581,9 @@ static void PaintRow(const LRow& L, int vi, float top) {
         accValue = vt;
     } else if (r.ctl == CtlText) {
         float w = ControlW(r);
-        D2D1_RECT_F tr = R(x - w, cy - 15, x, cy + 15);
-        g_cv.FillRound(tr, std::min(rad, 6.0f), Hot(ZText, vi) ? Mix(g_theme.surfaceStrong, g_theme.text, 0.08f) : g_theme.surfaceStrong);
-        g_cv.StrokeRound(tr, std::min(rad, 6.0f), g_theme.divider);
+        D2D1_RECT_F tr = cc ? R(x - w, cy - 17, x, cy + 17) : R(x - w, cy - 15, x, cy + 15);
+        g_cv.FillRound(tr, CtlRad(), Hot(ZText, vi) ? Mix(g_theme.surfaceStrong, g_theme.text, 0.08f) : g_theme.surfaceStrong);
+        if (!cc) g_cv.StrokeRound(tr, CtlRad(), g_theme.divider);
         std::wstring shown = !r.known ? L"\x2026" : (r.value.empty() || r.value == L"~") ? L"(not set)" : r.value;
         float tl = tr.left + 12;
         if (r.flags & F_FILE) { size_t s = shown.find_last_of(L'\\'); if (s != std::wstring::npos) shown = shown.substr(s + 1); }
@@ -1370,7 +1616,7 @@ static void PaintRow(const LRow& L, int vi, float top) {
     x -= 6;
     for (int a = (int)r.actions.size() - 1; a >= 0; --a) {
         float w = ActionW(r.actions[a]);
-        D2D1_RECT_F ar = R(x - w, cy - 14, x, cy + 14);
+        D2D1_RECT_F ar = cc ? R(x - w, cy - 16, x, cy + 16) : R(x - w, cy - 14, x, cy + 14);
         DrawPill(ar, r.actions[a].label, Hot(ZAction, vi, a), r.alert && a == 0);
         AddZone(ZAction, vi, ar, a);
         AccAdd(g_zones.back(), r.actions[a].label + L", " + r.title, ROLE_SYSTEM_PUSHBUTTON, 0, L"", L"", L"Press");
@@ -1378,7 +1624,7 @@ static void PaintRow(const LRow& L, int vi, float top) {
     }
 
     // ---- left side: title (with shield and recommendation), description, where, usage bar
-    float tx = card.left + 16, ty = top + (bodyH - (19 + (L.descH > 0 ? L.descH + 3 : 0) + (r.where.empty() ? 0 : 17) + (r.bar >= 0 ? 12 : 0))) / 2;
+    float tx = card.left + (cc ? (r.alert ? 64.0f : 18.0f) : 16.0f), ty = top + (bodyH - (19 + (L.descH > 0 ? L.descH + 3 : 0) + (r.where.empty() ? 0 : 17) + (r.bar >= 0 ? 12 : 0))) / 2;
     float titleW = std::min(MeasureWidth(r.title, g_fUiSemi) + 2, std::max(60.0f, x - tx - 8));
     g_cv.Text(r.title, g_fUiSemi, R(tx, ty, tx + titleW, ty + 19), g_theme.text);
     float mx = tx + titleW + 8;
@@ -1407,7 +1653,7 @@ static void PaintRow(const LRow& L, int vi, float top) {
     // ---- details panel
     if (expanded) {
         float py = top + bodyH;
-        g_cv.Fill(R(card.left + 16, py, card.right - 16, py + 1), g_theme.divider);
+        if (!cc) g_cv.Fill(R(card.left + 16, py, card.right - 16, py + 1), g_theme.divider);
         py += 12;
         std::wstring pt = PanelText(r);
         if (!pt.empty()) {
@@ -1431,11 +1677,42 @@ static void PaintRows() {
     if (g_layDirty) Layout();
     ClampScroll();
     float viewTop = g_headerBottom, viewH = ViewH();
-    float slide = (1 - g_pageAnim) * 10;
+    bool cc = CC();
+    float eased = cc ? BackOut(g_pageAnim) : g_pageAnim;
+    float slide = (1 - eased) * (cc ? 16.0f : 10.0f);
     g_rt->PushAxisAlignedClip(R(SideW(), viewTop, g_W, g_H), D2D1_ANTIALIAS_MODE_ALIASED);
     ID2D1Layer* layer = nullptr;
     if (g_pageAnim < 0.99f && SUCCEEDED(g_rt->CreateLayer(&layer)) && layer)
-        g_rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), g_pageAnim), layer);
+        g_rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), std::min(1.0f, g_pageAnim * 1.25f)), layer);
+    D2D1_MATRIX_3X2_F oldTx;
+    g_rt->GetTransform(&oldTx);
+    if (cc && g_pageAnim < 0.999f) {   // the page grows in from 97% with a small spring
+        float sc = 0.97f + 0.03f * eased;
+        g_rt->SetTransform(D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F(ContentLeft() + ContentWidth() / 2, viewTop)) * oldTx);
+    }
+    // Control Center: one rounded card behind each run of rows in a group
+    if (cc) {
+        for (int vi = 0; vi < (int)g_lay.size(); ++vi) {
+            const LRow& L = g_lay[vi];
+            if (!L.first) continue;
+            int e = vi;
+            while (e < (int)g_lay.size() && !g_lay[e].last) ++e;
+            if (e >= (int)g_lay.size()) e = (int)g_lay.size() - 1;
+            float top = viewTop + L.y - g_scroll + slide, bottom = viewTop + g_lay[e].y + g_lay[e].h - g_scroll + slide;
+            if (bottom < viewTop - 40 || top > g_H) { vi = e; continue; }
+            const Row& r = g_rows[L.row];
+            D2D1_RECT_F card = R(L.x, top, L.x + L.w, bottom);
+            if (r.alert) {
+                D2D1_COLOR_F amber = Rgb(0xFFC542);
+                g_cv.FillRound(card, CardRad(), Mix(Surface(), amber, g_theme.dark ? 0.12f : 0.16f));
+                g_cv.StrokeRound(card, CardRad(), Alpha(amber, 0.32f));
+            } else {
+                g_cv.FillRound(card, CardRad(), Surface());
+                if (!g_theme.dark) g_cv.StrokeRound(card, CardRad(), g_theme.divider);
+            }
+            vi = e;
+        }
+    }
     const std::wstring* prev = nullptr;
     for (int vi = 0; vi < (int)g_lay.size(); ++vi) {
         const LRow& L = g_lay[vi];
@@ -1445,12 +1722,14 @@ static void PaintRows() {
         prev = &r.group;
         if (top > g_H) break;
         if (top + L.h < viewTop - 40) continue;
-        if (head) g_cv.Text(r.group, g_fGroup, R(r.tile ? ContentLeft() : L.x, top - 26, ContentLeft() + ContentWidth(), top - 4), g_theme.text);
+        if (head && cc) g_cv.Text(r.group, g_fHead, R(r.tile ? ContentLeft() : L.x + 4, top - 32, ContentLeft() + ContentWidth(), top - 8), g_theme.text);
+        else if (head) g_cv.Text(r.group, g_fGroup, R(r.tile ? ContentLeft() : L.x, top - 26, ContentLeft() + ContentWidth(), top - 4), g_theme.text);
         if (r.tile) PaintTile(L, vi, top);
         else if (!r.chart.empty()) PaintChart(L, vi, top);
         else PaintRow(L, vi, top);
     }
     (void)prev;
+    g_rt->SetTransform(oldTx);
     if (g_vis.empty() && !g_filter.text.empty())
         g_cv.Text(L"Nothing on this page matches \x201C" + g_filter.text + L"\x201D", g_fUi, R(ContentLeft(), viewTop + 20, ContentLeft() + ContentWidth(), viewTop + 50), g_theme.subtext);
     if (layer) { g_rt->PopLayer(); layer->Release(); }
@@ -1617,7 +1896,12 @@ static void ClickZone(const Zone& z, float x, float y, bool keyboard) {
         case ZCapMin: ShowWindow(g_hwnd, SW_MINIMIZE); break;
         case ZCapMax: ShowWindow(g_hwnd, IsZoomed(g_hwnd) ? SW_RESTORE : SW_MAXIMIZE); break;
         case ZCapClose: PostMessageW(g_hwnd, WM_CLOSE, 0, 0); break;
-        case ZTile: g_focus = z.idx; g_area = AreaContent; ActivateRow(z.idx); break;
+        case ZTile:
+            g_focus = z.idx;
+            g_area = AreaContent;
+            if (CC() && z.idx >= 0 && z.idx < (int)g_vis.size()) SpringKick(L"press:" + RowKey(g_rows[g_vis[z.idx]]), 30.0f);
+            ActivateRow(z.idx);
+            break;
         case ZRow: {
             g_focus = z.idx;
             g_area = AreaContent;
@@ -1892,6 +2176,7 @@ static void OnAnimTimer() {
     if (g_pageAnim < 1) { g_pageAnim = std::min(1.0f, g_pageAnim + std::max(0.07f, k * 0.5f)); more = true; }
     if (g_flash > 0.01f) { g_flash -= 0.012f; more = true; } else g_flash = 0;
     if (g_togMoving) { more = true; g_togMoving = false; }
+    if (g_springMoving) { more = true; g_springMoving = false; }
     if (g_toast.busy) more = true;
     if (!more) KillTimer(g_hwnd, TIMER_ANIM);
     Redraw();

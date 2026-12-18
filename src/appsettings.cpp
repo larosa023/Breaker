@@ -26,7 +26,7 @@ static const BoolOpt kBools[] = {
     {L"app.autoInstall", &Config::autoInstall, false},
 };
 static const StrOpt kStrs[] = {
-    {L"app.theme", &Config::theme, true}, {L"app.backdrop", &Config::backdrop, true}, {L"app.density", &Config::density, true},
+    {L"app.theme", &Config::theme, true}, {L"app.backdrop", &Config::backdrop, true}, {L"app.density", &Config::density, true}, {L"app.style", &Config::style, true},
     {L"app.animation", &Config::animation, true}, {L"app.fontFamily", &Config::fontFamily, true}, {L"app.channel", &Config::channel, false},
 };
 static const NumOpt kNums[] = {
@@ -128,6 +128,7 @@ static void AppChoices(const std::wstring& id, Choices& out) {
         for (int i = 0; i < gfx::kThemePresetCount; ++i) out.push_back({gfx::kThemePresets[i].name, gfx::kThemePresets[i].id});
         out.push_back({L"Custom (imported theme)", L"custom"});
     } else if (id == L"app.backdrop") out = {{L"Solid", L"solid"}, {L"Mica", L"mica"}, {L"Acrylic (blur)", L"acrylic"}};
+    else if (id == L"app.style") out = {{L"Control Center (rounded cards, colored icons)", L"controlcenter"}, {L"Fluent+ (classic list)", L"fluent"}};
     else if (id == L"app.density") out = {{L"Comfortable", L"comfortable"}, {L"Compact", L"compact"}};
     else if (id == L"app.animation") out = {{L"None", L"none"}, {L"Fast", L"fast"}, {L"Smooth", L"smooth"}, {L"Slow", L"slow"}};
     else if (id == L"app.channel") out = {{L"Stable", L"stable"}, {L"Beta (early versions)", L"beta"}};
@@ -190,6 +191,7 @@ void BuildSettingsGeneral(std::vector<Row>& rows) {
 }
 
 void BuildSettingsAppearance(std::vector<Row>& rows) {
+    rows.push_back(Opt(L"app.style", L"Theme", L"Look", L"Control Center groups settings into rounded cards with colored icons. Fluent+ is the classic list, like Windows Settings.", CtlChoice));
     Row theme = Opt(L"app.theme", L"Theme", L"Theme", L"Follow Windows switches between Dark and Light with Windows' own app mode.", CtlChoice);
     if (g_config.theme == L"custom" && !g_config.customTheme.empty()) theme.desc = L"Using the imported theme \"" + g_config.customTheme + L"\".";
     rows.push_back(std::move(theme));
