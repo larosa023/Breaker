@@ -3,7 +3,7 @@
 A fast, modern replacement for the Windows 11 Settings app and the old Control Panel.
 Part of the larosa023 suite of lightweight Windows apps (Foyer, Strata, Faderly, Tonely, Ember, Mantel, Marq, Lumora…), and the control center for all of them.
 
-**Status: v1.4.0.** Everything in the original plan, plus a new Control Center look (with the classic Fluent+ look one switch away), a storage cleaner, app updates through winget, startup speed, Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
+**Status: v1.4.1.** Everything in the original plan, plus a new Control Center look (with the classic Fluent+ look one switch away), a storage cleaner, app updates through winget, startup speed, Screen time, PC Checkup, restore points, time-of-day profiles and a performance pass. See [CHANGELOG-latest.md](CHANGELOG-latest.md).
 
 - **One place:** System, Devices, Network, Personalization, Apps, Gaming, Accounts, Privacy & Security, Windows Update, Debloat and Advanced. About 300 settings and Control Panel items, each with a one-sentence explanation.
 - **Search:** Ctrl+K, or just start typing. Results update on every keystroke, understand synonyms ("dark", "theme" and "night" find the same switches) and forgive typos ("blutooth").

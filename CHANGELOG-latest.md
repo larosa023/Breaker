@@ -1,3 +1,13 @@
+## Breaker 1.4.1
+
+### Smoother motion everywhere
+Every animation now moves in step with your screen, in both the Control Center and Fluent+ looks: page changes, scrolling, switches, tile lift and press, the settings flash and the springy motion.
+
+- **Matches your display:** motion used to tick on a coarse Windows timer (about 64 times a second, unevenly), which could look slightly jittery on a 60 Hz screen and wasted a high refresh screen. Breaker now draws one frame per screen refresh, so it's a steady 60 fps on a 60 Hz monitor and 120 or 144 fps on faster ones.
+- **Same speed on every screen:** each animation now moves by the real time between frames, so it takes the same time at any refresh rate or when the PC is busy.
+- **Less work per frame:** text widths are remembered instead of measured again on every frame, and the page fade reuses one drawing layer instead of making a new one each frame.
+- **Idles properly:** nothing is redrawn once motion stops, or while Breaker is minimized or hidden. The "working..." dots under a busy message tick on their own slow timer instead of keeping the whole window animating.
+
 ## Breaker 1.4.0
 
 ### New look: Control Center

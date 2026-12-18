@@ -65,6 +65,7 @@ struct Canvas {
 };
 
 float MeasureWidth(const std::wstring& s, IDWriteTextFormat* f);
+void ClearMeasureCache();   // call after fonts are recreated
 float MeasureHeight(const std::wstring& s, IDWriteTextFormat* f, float width);
 
 // ---------------------------------------------------------------- theme

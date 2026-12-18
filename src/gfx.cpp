@@ -3,6 +3,8 @@
 #include "config.h"
 #include <dwmapi.h>
 #include <algorithm>
+#include <unordered_map>
+#include <cstdio>
 
 namespace gfx {
 
@@ -74,14 +76,26 @@ IDWriteTextFormat* Format(const wchar_t* family, float size, DWRITE_FONT_WEIGHT 
     return f;
 }
 
+// Widths are asked for on every frame (titles, chips, tabs, controls); laying text out each time is the
+// costliest part of a frame, so remember them. Cleared whenever the fonts are made again.
+static std::unordered_map<std::wstring, float> g_widths;
+void ClearMeasureCache() { g_widths.clear(); }
+
 float MeasureWidth(const std::wstring& s, IDWriteTextFormat* f) {
     if (!f || s.empty()) return 0;
+    wchar_t tag[24];
+    swprintf(tag, 24, L"%p|", (void*)f);
+    std::wstring key = tag + s;
+    auto it = g_widths.find(key);
+    if (it != g_widths.end()) return it->second;
     IDWriteTextLayout* lay = nullptr;
     dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), f, 10000, 1000, &lay);
     if (!lay) return 0;
     DWRITE_TEXT_METRICS m{};
     lay->GetMetrics(&m);
     lay->Release();
+    if (g_widths.size() > 8000) g_widths.clear();
+    g_widths.emplace(std::move(key), m.widthIncludingTrailingWhitespace);
     return m.widthIncludingTrailingWhitespace;
 }
 

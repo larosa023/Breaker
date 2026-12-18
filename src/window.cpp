@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <atomic>
 
 using namespace gfx;
 
@@ -52,7 +53,7 @@ struct Prompt {
 }  // namespace
 
 constexpr float kTitleH = 44, kCapW = 46, kResize = 6, kPad = 32, kRowGap = 3;
-constexpr UINT_PTR TIMER_ANIM = 1, TIMER_CARET = 2, TIMER_TOAST = 3, TIMER_PROFILES = 4, TIMER_STARTUP = 5, TIMER_CACHE = 6;
+constexpr UINT_PTR TIMER_CARET = 2, TIMER_TOAST = 3, TIMER_PROFILES = 4, TIMER_STARTUP = 5, TIMER_CACHE = 6;
 
 static HWND g_hwnd = nullptr;
 static DWORD g_uiThread = 0;
@@ -89,7 +90,8 @@ static Zone g_hot;
 static TextInput g_search, g_filter;
 static Toast g_toast;
 static Prompt g_prompt;
-static std::unordered_map<std::wstring, float> g_tog;
+struct Tog { float t = 0; double at = 0; };
+static std::unordered_map<std::wstring, Tog> g_tog;
 static bool g_togMoving = false;      // a switch on screen is mid-animation (set while painting)
 static int g_busy = 0;
 static std::wstring g_dragKey;
@@ -120,22 +122,97 @@ static float AnimK() {
     const std::wstring& a = g_config.animation;
     return a == L"none" ? 1.0f : a == L"fast" ? 0.45f : a == L"slow" ? 0.12f : 0.26f;
 }
-static void StartAnim() { if (g_hwnd) SetTimer(g_hwnd, TIMER_ANIM, 15, nullptr); }
+// High resolution clock in seconds. GetTickCount only moves every ~15.6 ms, which made motion step unevenly.
+static double NowSec() {
+    static LARGE_INTEGER freq{};
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / (double)freq.QuadPart;
+}
+// The old animation timer ran in 15.6 ms steps; speeds are tuned in those steps.
+constexpr float kTick = 0.0156f;
+// Fraction of the remaining distance to cover this frame, for a rate tuned per 15.6 ms step.
+static float Approach(float rate, float dt) {
+    rate = std::clamp(rate, 0.0f, 1.0f);
+    if (rate >= 1.0f) return 1.0f;
+    return 1.0f - std::pow(1.0f - rate, dt / kTick);
+}
+
+// Frame pump: while anything moves, a helper thread waits for each screen refresh (DwmFlush) and posts one
+// frame message, so motion runs in step with the display (60 Hz, 120 Hz, 144 Hz...) instead of a coarse timer.
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+constexpr UINT WM_BREAKER_FRAME = WM_APP + 5;
+static std::atomic<bool> g_animOn{false}, g_framePosted{false}, g_frameQuit{false};
+static HANDLE g_frameWake = nullptr;
+static HANDLE g_frameThread = nullptr;   // a plain thread handle, so an abrupt exit never trips std::thread
+static double g_lastFrame = 0;
+static DWORD WINAPI FrameThread(LPVOID) {
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    auto waitFor = [timer](double sec) {
+        if (sec <= 0) return;
+        if (!timer) { Sleep((DWORD)std::max(1.0, sec * 1000)); return; }
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)(sec * 1e7);
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+        else Sleep(1);
+    };
+    while (!g_frameQuit) {
+        WaitForSingleObject(g_frameWake, INFINITE);
+        while (g_animOn && !g_frameQuit) {
+            double t0 = NowSec();
+            HRESULT hr = DwmFlush();   // returns at the next composition pass (once per refresh)
+            double waited = NowSec() - t0;
+            // DwmFlush returns at once when nothing is composing (minimized, locked); pace at 60 then
+            if (FAILED(hr) || waited < 0.002) waitFor(1.0 / 60 - waited);
+            if (g_frameQuit) break;
+            if (!g_framePosted.exchange(true)) {
+                HWND h = g_hwnd;
+                if (!h || !PostMessageW(h, WM_BREAKER_FRAME, 0, 0)) g_framePosted = false;
+            }
+        }
+    }
+    if (timer) CloseHandle(timer);
+    return 0;
+}
+static void StopFrames() {
+    if (!g_frameWake) return;
+    g_frameQuit = true;
+    g_animOn = false;
+    SetEvent(g_frameWake);
+    if (g_frameThread) { WaitForSingleObject(g_frameThread, 500); CloseHandle(g_frameThread); g_frameThread = nullptr; }
+    CloseHandle(g_frameWake);
+    g_frameWake = nullptr;
+}
+static void StartAnim() {
+    if (!g_hwnd) return;
+    if (!g_frameWake) {
+        g_frameWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!g_frameWake) return;
+        g_frameQuit = false;
+        g_frameThread = CreateThread(nullptr, 0, FrameThread, nullptr, 0, nullptr);
+        if (!g_frameThread) { CloseHandle(g_frameWake); g_frameWake = nullptr; return; }
+    }
+    if (!g_animOn.exchange(true)) { g_lastFrame = NowSec(); SetEvent(g_frameWake); }
+}
 
 // Springy motion for Control Center: a damped spring per key, stepped by real time so it runs at the same
 // speed however often the window paints. Slightly underdamped, so things settle with a small bounce.
-struct Spring { float x = 0, v = 0; DWORD at = 0; };
+struct Spring { float x = 0, v = 0; double at = 0; };
 static std::unordered_map<std::wstring, Spring> g_springs;
 static bool g_springMoving = false;
 static float SpringTo(const std::wstring& key, float target, float start) {
     auto ins = g_springs.try_emplace(key);
     Spring& s = ins.first->second;
-    DWORD now = GetTickCount();
+    double now = NowSec();
     if (ins.second) { s.x = start; s.at = now; }
     if (g_config.animation == L"none") { s.x = target; s.v = 0; s.at = now; return target; }
     const std::wstring& a = g_config.animation;
     float k = a == L"fast" ? 520.0f : a == L"slow" ? 120.0f : 300.0f, c = 2 * 0.62f * std::sqrt(k);
-    float dt = std::min(0.05f, (now - s.at) / 1000.0f);
+    float dt = (float)std::clamp(now - s.at, 0.0, 0.05);
     s.at = now;
     for (float t = 0; t < dt; t += 0.004f) {
         float h = std::min(0.004f, dt - t);
@@ -149,7 +226,7 @@ static float SpringTo(const std::wstring& key, float target, float start) {
 static void SpringKick(const std::wstring& key, float velocity) {
     if (g_config.animation == L"none") return;
     Spring& s = g_springs[key];
-    if (!s.at) s.at = GetTickCount();
+    if (!s.at) s.at = NowSec();
     s.v += velocity;
     g_springMoving = true;
     StartAnim();
@@ -201,10 +278,13 @@ static void CreateFormats() {
     g_fStat = Format(display, 26 * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
     g_fIconLg = Format(IconFont(), 19, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     g_measure.clear();
+    ClearMeasureCache();
     g_layDirty = true;
 }
 
+static ID2D1Layer* g_pageLayer = nullptr;   // reused for the page fade, made once per device
 static void DiscardDevice() {
+    SafeRelease(g_pageLayer);
     SafeRelease(g_br);
     SafeRelease(g_rt);
     g_cv.rt = nullptr;
@@ -331,7 +411,7 @@ void UiBusy(const std::wstring& text, std::function<void()> work, std::function<
         g_toast.text = text;
         g_toast.busy = true;
         g_toast.until = GetTickCount() + 3600 * 1000;
-        StartAnim();
+        SetTimer(g_hwnd, TIMER_TOAST, 175, nullptr);
         Redraw();
     }
     RunAsync([work, done, show] {
@@ -1066,9 +1146,15 @@ static void DrawPill(const D2D1_RECT_F& r, const std::wstring& text, bool hot, b
 }
 
 static void DrawToggle(float x, float cy, const std::wstring& key, bool on, float opacity) {
-    float& t = g_tog.try_emplace(key, on ? 1.0f : 0.0f).first->second;
+    double now = NowSec();
+    auto ins = g_tog.try_emplace(key);
+    Tog& tg = ins.first->second;
     float target = on ? 1.0f : 0.0f;
-    if (std::fabs(t - target) > 0.01f) { t += (target - t) * std::min(1.0f, AnimK() * 1.3f); g_togMoving = true; StartAnim(); } else t = target;
+    if (ins.second) tg.t = target;
+    float dt = tg.at ? (float)std::clamp(now - tg.at, 0.0, 0.05) : kTick;
+    tg.at = now;
+    if (std::fabs(tg.t - target) > 0.01f) { tg.t += (target - tg.t) * Approach(AnimK() * 1.3f, dt); g_togMoving = true; StartAnim(); } else tg.t = target;
+    float t = tg.t;
     D2D1_RECT_F track = R(x, cy - 10, x + 40, cy + 10);
     D2D1_COLOR_F offC = Alpha(g_theme.subtext, 0.0f), fill = Mix(offC, g_theme.accent, t);
     g_cv.FillRound(track, 10, Alpha(fill, opacity));
@@ -1682,8 +1768,11 @@ static void PaintRows() {
     float slide = (1 - eased) * (cc ? 16.0f : 10.0f);
     g_rt->PushAxisAlignedClip(R(SideW(), viewTop, g_W, g_H), D2D1_ANTIALIAS_MODE_ALIASED);
     ID2D1Layer* layer = nullptr;
-    if (g_pageAnim < 0.99f && SUCCEEDED(g_rt->CreateLayer(&layer)) && layer)
-        g_rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), std::min(1.0f, g_pageAnim * 1.25f)), layer);
+    if (g_pageAnim < 0.99f) {
+        if (!g_pageLayer) g_rt->CreateLayer(&g_pageLayer);
+        layer = g_pageLayer;
+        if (layer) g_rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), std::min(1.0f, g_pageAnim * 1.25f)), layer);
+    }
     D2D1_MATRIX_3X2_F oldTx;
     g_rt->GetTransform(&oldTx);
     if (cc && g_pageAnim < 0.999f) {   // the page grows in from 97% with a small spring
@@ -1732,7 +1821,7 @@ static void PaintRows() {
     g_rt->SetTransform(oldTx);
     if (g_vis.empty() && !g_filter.text.empty())
         g_cv.Text(L"Nothing on this page matches \x201C" + g_filter.text + L"\x201D", g_fUi, R(ContentLeft(), viewTop + 20, ContentLeft() + ContentWidth(), viewTop + 50), g_theme.subtext);
-    if (layer) { g_rt->PopLayer(); layer->Release(); }
+    if (layer) g_rt->PopLayer();
     // scrollbar
     if (g_contentH > viewH + 1) {
         float trackH = viewH - 12, th = std::max(36.0f, trackH * viewH / g_contentH);
@@ -2169,17 +2258,25 @@ static void OnChar(wchar_t ch) {
 }
 
 // ============================================================ timers
-static void OnAnimTimer() {
+// One display frame: advance everything by the real time since the last frame, then paint right away.
+static void OnAnimFrame() {
+    g_framePosted = false;
+    double now = NowSec();
+    float dt = (float)std::clamp(now - g_lastFrame, 0.0, 0.05), steps = dt / kTick;
+    g_lastFrame = now;
     bool more = false;
     float k = AnimK();
-    if (std::fabs(g_scroll - g_scrollTo) > 0.5f) { g_scroll += (g_scrollTo - g_scroll) * std::min(1.0f, k * 1.25f); more = true; } else g_scroll = g_scrollTo;
-    if (g_pageAnim < 1) { g_pageAnim = std::min(1.0f, g_pageAnim + std::max(0.07f, k * 0.5f)); more = true; }
-    if (g_flash > 0.01f) { g_flash -= 0.012f; more = true; } else g_flash = 0;
+    if (std::fabs(g_scroll - g_scrollTo) > 0.5f) { g_scroll += (g_scrollTo - g_scroll) * Approach(k * 1.25f, dt); more = true; } else g_scroll = g_scrollTo;
+    if (g_pageAnim < 1) { g_pageAnim = std::min(1.0f, g_pageAnim + std::max(0.07f, k * 0.5f) * steps); more = true; }
+    if (g_flash > 0.01f) { g_flash -= 0.012f * steps; more = true; } else g_flash = 0;
     if (g_togMoving) { more = true; g_togMoving = false; }
     if (g_springMoving) { more = true; g_springMoving = false; }
-    if (g_toast.busy) more = true;
-    if (!more) KillTimer(g_hwnd, TIMER_ANIM);
-    Redraw();
+    if (IsIconic(g_hwnd) || !IsWindowVisible(g_hwnd)) {   // nobody can see it: jump to the end and stop
+        g_scroll = g_scrollTo; g_pageAnim = 1; g_flash = 0;
+        more = false;
+    }
+    if (!more) g_animOn = false;
+    RedrawWindow(g_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
 }
 
 static void OnToastTimer() {
@@ -2195,6 +2292,7 @@ static void OnToastTimer() {
         return;
     }
     if (g_toast.text.empty()) { KillTimer(g_hwnd, TIMER_TOAST); return; }
+    if (g_toast.busy) { Redraw(); return; }   // the moving dots
     if (!g_toast.busy && now >= g_toast.until) { g_toast = {}; KillTimer(g_hwnd, TIMER_TOAST); Redraw(); }
 }
 
@@ -2393,9 +2491,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SYSCHAR:
             return 0;
         case WM_CHAR: OnChar((wchar_t)wp); return 0;
+        case WM_BREAKER_FRAME: OnAnimFrame(); return 0;
         case WM_TIMER:
             switch (wp) {
-                case TIMER_ANIM: OnAnimTimer(); break;
                 case TIMER_CARET: {
                     bool input = g_prompt.open || g_area == AreaSearch || g_area == AreaFilter;
                     if (!input) { KillTimer(hwnd, TIMER_CARET); break; }
@@ -2470,6 +2568,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_lay.clear();
                 g_pageCache.clear();
                 g_measure.clear();
+                ClearMeasureCache();
                 g_zones.clear();
                 g_acc.clear();
                 g_accZones.clear();
@@ -2480,6 +2579,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            StopFrames();
             ConfigSave();
             CacheSave();
             TrayRemove();
